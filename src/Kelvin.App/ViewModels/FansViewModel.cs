@@ -199,6 +199,7 @@ public sealed partial class FansViewModel : ObservableObject
 
     private void Select(string id)
     {
+        if (Channels.FirstOrDefault(c => c.Id == id) is not { HasCurve: true }) return; // pump has no curve
         SelectedId = id;
         MinPercent = ChannelRoles.MinPercent(id);
         HasSelection = true;
@@ -218,11 +219,12 @@ public sealed partial class FansViewModel : ObservableObject
 
     public void OnCurveCommitted(FanCurve curve)
     {
-        if (SelectedId is not { } id) return;
+        if (SelectedId is not { } id || ChannelRoles.RoleOf(id) == ChannelRole.Pump) return;
         Curve = curve;
+        var name = _loadedProfile ?? _host.Settings.ActiveProfile;
         _host.Mutate(s =>
         {
-            var profile = s.Profiles.FirstOrDefault(p => p.Name == s.ActiveProfile);
+            var profile = s.Profiles.FirstOrDefault(p => p.Name == name);
             if (profile != null) profile.Curves[id] = new FanCurve(curve.Points.ToList());
         }, reapplyProfile: false);
     }
@@ -245,12 +247,15 @@ public sealed partial class FansViewModel : ObservableObject
     partial void OnIsPump80Changed(bool value) { if (value && !_syncingPump) SetPump(80); }
     partial void OnIsPump100Changed(bool value) { if (value && !_syncingPump) SetPump(100); }
 
-    private void SetPump(int percent) =>
+    private void SetPump(int percent)
+    {
+        var name = _loadedProfile ?? _host.Settings.ActiveProfile;
         _host.Mutate(s =>
         {
-            var profile = s.Profiles.FirstOrDefault(p => p.Name == s.ActiveProfile);
+            var profile = s.Profiles.FirstOrDefault(p => p.Name == name);
             if (profile != null) profile.PumpPercent = percent;
         }, reapplyProfile: false);
+    }
 
     private void SetSource(CaseFanSource source)
     {
