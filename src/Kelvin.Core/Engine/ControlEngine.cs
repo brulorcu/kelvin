@@ -52,15 +52,35 @@ public sealed class ControlEngine
         if (_shutDown) return _last ??= EmptyState();
         if (!double.IsFinite(seconds) || seconds < 0) seconds = 0;
 
+        EngineState state;
+        try
+        {
+            state = TickCore(seconds);
+        }
+        catch
+        {
+            state = FailSafe(); // unexpected fault (e.g. malformed settings): full speed, never hold
+        }
+        _last = state;
+        Updated?.Invoke(state);
+        return state;
+    }
+
+    private EngineState TickCore(double seconds)
+    {
+
         var settings = _settings();
         var profile = ActiveProfileOf(settings);
         var snapshot = ReadSensors();
 
-        double? cpuAvg = Average(_cpuAverage, snapshot.CpuTempC);
-        double? gpuAvg = Average(_gpuAverage, snapshot.GpuTempC);
+        // Same "missing" definition for averages and safety: any non-finite value is missing.
+        double? cpuRaw = Finite(snapshot.CpuTempC);
+        double? gpuRaw = Finite(snapshot.GpuTempC);
+        double? cpuAvg = cpuRaw is double c ? _cpuAverage.Add(c) : null;
+        double? gpuAvg = gpuRaw is double g ? _gpuAverage.Add(g) : null;
         _lastCpuAvg = cpuAvg;
 
-        var safety = _safety.Update(snapshot.CpuTempC, snapshot.GpuTempC, seconds);
+        var safety = _safety.Update(cpuRaw, gpuRaw, seconds);
         bool fullSpeed = safety.Emergency || safety.CpuLost;
 
         var channels = new List<ChannelState>();
@@ -79,7 +99,7 @@ public sealed class ControlEngine
 
             channels.Add(new ChannelState(
                 id,
-                settings.ChannelNames.TryGetValue(id, out var name) ? name : id,
+                settings.ChannelNames?.GetValueOrDefault(id) ?? id,
                 role,
                 reading?.Rpm,
                 target ?? reading?.Percent ?? 0));
@@ -87,12 +107,24 @@ public sealed class ControlEngine
 
         bool rgbOk = UpdateGauge(profile, settings, cpuAvg, seconds);
 
-        var state = new EngineState(
+        return new EngineState(
             snapshot, cpuAvg, gpuAvg, safety, channels,
             LightColorOf(profile), profile.Name, rgbOk && RgbIsAvailable());
-        _last = state;
-        Updated?.Invoke(state);
-        return state;
+    }
+
+    /// <summary>Best effort: every channel to 100; regulators reset so recovery ramps down smoothly.</summary>
+    private EngineState FailSafe()
+    {
+        var channels = new List<ChannelState>();
+        foreach (var id in ChannelIds())
+        {
+            try { _fans.Set(id, 100); }
+            catch { /* keep going */ }
+            channels.Add(new ChannelState(id, id, ChannelRoles.RoleOf(id), null, 100));
+        }
+        foreach (var regulator in _regulators.Values) regulator.Reset(100);
+
+        return EmptyState() with { Channels = channels };
     }
 
     public void ApplyActiveProfile()
@@ -295,8 +327,8 @@ public sealed class ControlEngine
         catch { return []; }
     }
 
-    private static double? Average(RollingAverage average, double? value) =>
-        value is double v && double.IsFinite(v) ? average.Add(v) : null;
+    private static double? Finite(double? value) =>
+        value is double v && double.IsFinite(v) ? v : null;
 
     private static Profile ActiveProfileOf(AppSettings settings) =>
         settings.Profiles.FirstOrDefault(p => p.Name == settings.ActiveProfile)

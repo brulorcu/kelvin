@@ -151,4 +151,19 @@ public class SafetyMonitorTests
             Assert.False(m.Update(95, 60, double.NaN).Emergency);
         }
     }
+
+    [Theory]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NaN)]
+    public void NonFiniteCpu_CountsAsMissing(double cpu)
+    {
+        var m = new SafetyMonitor();
+        SafetyState s = null!;
+        for (int i = 0; i < 3; i++) s = m.Update(cpu, cpu, 1);
+
+        Assert.True(s.CpuLost);
+        Assert.True(s.GpuLost);
+        Assert.False(s.Emergency);
+    }
 }

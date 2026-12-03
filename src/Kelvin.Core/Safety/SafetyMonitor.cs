@@ -44,5 +44,5 @@ public sealed class SafetyMonitor
             _gpuMissing >= SafetyLimits.LostTicks);
     }
 
-    private static double? Valid(double? v) => v is double d && !double.IsNaN(d) ? d : null;
+    private static double? Valid(double? v) => v is double d && double.IsFinite(d) ? d : null;
 }

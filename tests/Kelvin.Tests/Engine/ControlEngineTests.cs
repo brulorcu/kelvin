@@ -145,6 +145,67 @@ public class ControlEngineTests
         Assert.All(new[] { Cpu, Pump, Case1 }, id => Assert.Equal(100, _fans.Last[id]));
     }
 
+    [Theory]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NaN)]
+    public void Tick_CpuNonFinite_TreatedAsLost_AllChannels100(double cpu)
+    {
+        _sensors.Cpu = cpu;
+        var state = Run(Engine(), 3);
+
+        Assert.True(state.Safety.CpuLost);
+        Assert.All(new[] { Cpu, Pump, Case1 }, id => Assert.Equal(100, _fans.Last[id]));
+    }
+
+    [Fact]
+    public void Tick_NullChannelNames_StillControlsEveryManagedChannel()
+    {
+        _settings.ChannelNames = null!;
+        _sensors.Cpu = 75;
+        var state = Run(Engine(), 20);
+
+        Assert.Equal(55, _fans.Last[Cpu], 3); // normal curve control, no abort mid-loop
+        Assert.True(_fans.Last.ContainsKey(Pump));
+        Assert.True(_fans.Last.ContainsKey(Case1));
+        Assert.Equal(Cpu, state.Channels.Single(c => c.Id == Cpu).DisplayName);
+    }
+
+    [Fact]
+    public void Tick_SettingsThrows_AllChannels100()
+    {
+        var engine = new ControlEngine(_sensors, _fans, _rgb, _power, () => throw new InvalidOperationException("bad settings"));
+        engine.Tick(1);
+
+        Assert.All(_fans.Channels, id => Assert.Equal(100, _fans.Last[id]));
+    }
+
+    [Fact]
+    public void Tick_FaultThenRecovery_RampsDownFrom100()
+    {
+        bool broken = false;
+        var engine = new ControlEngine(_sensors, _fans, _rgb, _power,
+            () => broken ? throw new InvalidOperationException("bad settings") : _settings);
+        Run(engine, 5); // CPU 60 → radiator well below 100
+
+        broken = true;
+        engine.Tick(1);
+        Assert.Equal(100, _fans.Last[Cpu]);
+
+        broken = false;
+        engine.Tick(1);
+        Assert.Equal(95, _fans.Last[Cpu], 3); // 5%/s ramp, no jump back to the curve
+    }
+
+    [Fact]
+    public void Tick_NullProfileCurves_AllChannels100()
+    {
+        Active.Curves = null!;
+        Engine().Tick(1);
+
+        Assert.All(_fans.Channels, id => Assert.Equal(100, _fans.Last[id]));
+    }
+
     [Fact]
     public void Tick_GpuLost_CaseFollowsCpu()
     {
