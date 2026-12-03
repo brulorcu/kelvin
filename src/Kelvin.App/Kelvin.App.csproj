@@ -20,6 +20,10 @@
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\kelvin.ico</ApplicationIcon>
+    <AssemblyName>Kelvin</AssemblyName>
+    <RootNamespace>Kelvin.App</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Kelvin</Product>
   </PropertyGroup>
 
   <ItemGroup>

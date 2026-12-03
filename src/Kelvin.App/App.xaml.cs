@@ -32,6 +32,14 @@ public partial class App : Application
             return;
         }
 
+        if (e.Args.Contains("--cik"))
+        {
+            // Installer switch: ask the running copy to exit cleanly (fans to BIOS), then leave.
+            SingleInstance.SignalExit();
+            Shutdown(0);
+            return;
+        }
+
         if (e.Args.Contains("--baslangic-ac") || e.Args.Contains("--baslangic-kapat"))
         {
             Shutdown(RunStartupSwitch(e.Args.Contains("--baslangic-ac")));
@@ -75,6 +83,7 @@ public partial class App : Application
         _host.Start();
 
         _window = new MainWindow(_host, this);
+        _single.ListenForExit(() => Dispatcher.BeginInvoke(async () => await RequestExitAsync()));
         _single.ListenForShow(() => Dispatcher.BeginInvoke(() => _window?.ShowAndActivate()));
         _window.InitializeTray();
         if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
