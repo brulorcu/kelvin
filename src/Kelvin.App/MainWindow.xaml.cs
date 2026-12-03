@@ -18,6 +18,7 @@ public partial class MainWindow : FluentWindow
     private readonly App _app;
     private readonly List<MenuItem> _profileItems = new();
     private bool _trayRegistered;
+    private string _traySignature = "";
 
     public MainWindow(EngineHost host, App app)
     {
@@ -63,6 +64,8 @@ public partial class MainWindow : FluentWindow
     private ContextMenu BuildTrayMenu()
     {
         var menu = new ContextMenu();
+        _profileItems.Clear();
+        _traySignature = TraySignature(_host.Settings.ActiveProfile);
         foreach (var name in _host.Settings.Profiles.Select(p => p.Name).ToList())
         {
             var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = name == _host.Settings.ActiveProfile };
@@ -87,6 +90,17 @@ public partial class MainWindow : FluentWindow
         return menu;
     }
 
+    private string TraySignature(string active) =>
+        string.Join("", _host.Settings.Profiles.Select(p => p.Name)) + "" + active;
+
+    /// <summary>Rebuilds the tray menu when profiles were added, renamed or removed, or the active one changed.</summary>
+    private void RefreshTrayMenuIfNeeded(string active)
+    {
+        if (!_trayRegistered || TraySignature(active) == _traySignature) return;
+        TrayIcon.Menu = BuildTrayMenu();
+        RefreshProfileChecks(active);
+    }
+
     private void RefreshProfileChecks(string active)
     {
         foreach (var item in _profileItems) item.IsChecked = (string)item.Header == active;
@@ -101,6 +115,7 @@ public partial class MainWindow : FluentWindow
     {
         CpuLostBar.IsOpen = state.Safety.CpuLost;
         EmergencyBar.IsOpen = state.Safety.Emergency;
+        RefreshTrayMenuIfNeeded(state.ActiveProfile);
         RefreshProfileChecks(state.ActiveProfile);
 
         string cpu = state.CpuAvgC is double c ? $"{c:0}" : "—";

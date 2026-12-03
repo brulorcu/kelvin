@@ -28,6 +28,7 @@ public sealed class EngineHost
     private AppSettings _settings;
     private Thread? _thread;
     private ControlEngine? _engine;
+    private volatile MysticLightDevice? _rgb;
     private volatile EngineState? _latest;
     private bool _settingsDirty;
     private DateTime _lastSave = DateTime.MinValue;
@@ -85,6 +86,9 @@ public sealed class EngineHost
         });
     }
 
+    /// <summary>Puts the lights back to what they were before Kelvin first touched them (backup file).</summary>
+    public void RestoreLights() => Enqueue(() => _rgb?.RestoreBackup());
+
     public void SaveSettings() => Enqueue(SaveNow);
 
     public async Task StopAsync()
@@ -135,6 +139,7 @@ public sealed class EngineHost
         {
             hardware = new LhmHardware();
             rgb = new MysticLightDevice(Path.Combine(_dir, "rgb_yedek.bin"));
+            _rgb = rgb;
             var engine = new ControlEngine(hardware, hardware, rgb, new PowerModeService(), () => _settings);
             engine.SettingsChanged += () => _settingsDirty = true;
             engine.Updated += OnEngineUpdated;
