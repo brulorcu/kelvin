@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Kelvin.Core\Kelvin.Core.csproj" />
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
   </ItemGroup>
 
   <PropertyGroup>

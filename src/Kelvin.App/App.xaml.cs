@@ -1,5 +1,3 @@
-﻿using System.Configuration;
-using System.Data;
 using System.Windows;
 
 namespace Kelvin.App;
@@ -9,5 +7,14 @@ namespace Kelvin.App;
 /// </summary>
 public partial class App : Application
 {
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        if (e.Args.Contains("--tani"))
+        {
+            Diagnostics.Run();
+            Shutdown(0);
+            return;
+        }
+        base.OnStartup(e);
+    }
 }
-
