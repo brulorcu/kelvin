@@ -11,6 +11,9 @@ public partial class App : Application
     private MainWindow? _window;
     private int _exiting;
 
+    /// <summary>Engine host for pages (created in OnStartup, before any page exists).</summary>
+    public EngineHost Host => _host ?? throw new InvalidOperationException("Engine host not started.");
+
     public bool IsExiting => Volatile.Read(ref _exiting) != 0;
 
     protected override void OnStartup(StartupEventArgs e)
