@@ -74,14 +74,14 @@ public sealed class EngineHost
             if (s.Profiles.Any(p => p.Name == name)) s.ActiveProfile = name;
         }, reapplyProfile: true);
 
-    /// <summary>Runs <paramref name="change"/> on the loop thread, optionally re-applies the active profile, then saves.</summary>
+    /// <summary>Runs <paramref name="change"/> on the loop thread, optionally re-applies the active profile, and marks settings dirty (saved by the debounce).</summary>
     public void Mutate(Action<AppSettings> change, bool reapplyProfile)
     {
         Enqueue(() =>
         {
             change(_settings);
             if (reapplyProfile) _engine?.ApplyActiveProfile();
-            SaveNow();
+            _settingsDirty = true;
         });
     }
 
@@ -174,8 +174,10 @@ public sealed class EngineHost
 
     private void ShutDown(LhmHardware? hardware, MysticLightDevice? rgb)
     {
-        SafeRun(() => _engine?.Shutdown(), "Motor kapatılamadı");
+        SafeRun(DrainQueue, "Kuyruk boşaltılamadı");
         if (_settingsDirty) SafeRun(SaveNow, "Ayarlar kaydedilemedi");
+        SafeRun(() => _engine?.Shutdown(), "Motor kapatılamadı");
+        if (_settingsDirty) SafeRun(SaveNow, "Ayarlar kaydedilemedi"); // Shutdown may have changed settings
         SafeRun(() => rgb?.Dispose(), "RGB kapatılamadı");
         SafeRun(() => hardware?.Dispose(), "Donanım kapatılamadı");
     }
