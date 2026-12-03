@@ -65,6 +65,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _minimizeToTray = true;
+    [ObservableProperty] private bool _rgbAvailable;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StartupIdle))]
     private bool _startupBusy;
@@ -82,6 +83,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         MinimizeToTray = _host.Settings.MinimizeToTray;
         _syncingTray = false;
 
+        RgbAvailable = _host.Latest?.RgbAvailable ?? false;
         RefreshProfiles();
         _ = LoadStartupAsync();
     }
@@ -96,7 +98,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void OnUpdated(EngineState state) =>
         _dispatcher.BeginInvoke(() =>
         {
-            if (_attached && state.ActiveProfile != _lastActive) RefreshProfiles();
+            if (!_attached) return;
+            RgbAvailable = state.RgbAvailable;
+            if (state.ActiveProfile != _lastActive) RefreshProfiles();
         });
 
     // ---- start with Windows ----
@@ -123,10 +127,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         StartupBusy = true;
         try
         {
-            string exe = Environment.ProcessPath ?? "";
             await Task.Run(() =>
             {
-                if (enable) StartupTask.Enable(exe, SchtasksRunner.Run);
+                if (enable) SchtasksRunner.EnableStartup();
                 else StartupTask.Disable(SchtasksRunner.Run);
             });
             _host.Mutate(s => s.StartWithWindows = enable, reapplyProfile: false);
@@ -155,14 +158,15 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void RefreshProfiles()
     {
-        var settings = _host.Settings;
-        _lastActive = _host.Latest?.ActiveProfile ?? settings.ActiveProfile;
+        var profiles = _host.TryProfilesSnapshot();
+        if (profiles == null) return;
+        _lastActive = _host.Latest?.ActiveProfile ?? _host.Settings.ActiveProfile;
         var editing = Profiles.FirstOrDefault(p => p.IsEditing);
         string? editName = editing?.Name;
         string editText = editing?.EditText ?? "";
 
         Profiles.Clear();
-        foreach (var p in settings.Profiles.ToList())
+        foreach (var p in profiles)
         {
             var row = new ProfileRow(p.Name, p.IsBuiltIn, p.Name == _lastActive, this);
             if (p.Name == editName) { row.IsEditing = true; row.EditText = editText; }
@@ -234,8 +238,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void RestoreLights()
     {
+        if (!RgbAvailable) return;
         _host.RestoreLights();
-        StatusMessage = "Işıklar ilk hâline döndürüldü.";
+        StatusMessage = "Işıkları ilk hâline döndürme isteği gönderildi.";
     }
 
     // ---- misc ----

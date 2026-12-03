@@ -65,8 +65,9 @@ public partial class MainWindow : FluentWindow
     {
         var menu = new ContextMenu();
         _profileItems.Clear();
-        _traySignature = TraySignature(_host.Settings.ActiveProfile);
-        foreach (var name in _host.Settings.Profiles.Select(p => p.Name).ToList())
+        var profileNames = (_host.TryProfilesSnapshot() ?? []).Select(p => p.Name).ToList();
+        _traySignature = TraySignature(profileNames, _host.Settings.ActiveProfile);
+        foreach (var name in profileNames)
         {
             var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = name == _host.Settings.ActiveProfile };
             string captured = name;
@@ -90,13 +91,15 @@ public partial class MainWindow : FluentWindow
         return menu;
     }
 
-    private string TraySignature(string active) =>
-        string.Join("", _host.Settings.Profiles.Select(p => p.Name)) + "" + active;
+    private static string TraySignature(IEnumerable<string> names, string active) =>
+        string.Join("", names) + "" + active;
 
     /// <summary>Rebuilds the tray menu when profiles were added, renamed or removed, or the active one changed.</summary>
     private void RefreshTrayMenuIfNeeded(string active)
     {
-        if (!_trayRegistered || TraySignature(active) == _traySignature) return;
+        if (!_trayRegistered) return;
+        var names = _host.TryProfilesSnapshot()?.Select(p => p.Name).ToList();
+        if (names == null || TraySignature(names, active) == _traySignature) return;
         TrayIcon.Menu = BuildTrayMenu();
         RefreshProfileChecks(active);
     }

@@ -54,6 +54,13 @@ public sealed class EngineHost
     /// <summary>Live settings object for read-only display. UI must change it only through <see cref="Mutate"/>.</summary>
     public AppSettings Settings => _settings;
 
+    /// <summary>Copy of the profile list for UI reads; null when the loop thread changed it mid-copy (skip this tick).</summary>
+    public List<Profile>? TryProfilesSnapshot()
+    {
+        try { return _settings.Profiles.ToList(); }
+        catch (InvalidOperationException) { return null; }
+    }
+
     /// <summary>MSI services found running at start (empty when none or unknown).</summary>
     public IReadOnlyList<string> MsiConflicts { get; private set; } = [];
 

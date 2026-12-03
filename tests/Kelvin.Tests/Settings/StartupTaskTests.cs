@@ -1,3 +1,5 @@
+using System.Text;
+using System.Xml.Linq;
 using Kelvin.Core.Settings;
 using Xunit;
 
@@ -5,12 +7,50 @@ namespace Kelvin.Tests.Settings;
 
 public class StartupTaskTests
 {
+    private const string Exe = @"C:\P\Kelvin.exe";
+    private const string User = @"PC\user";
+
     [Fact]
-    public void CreateArgs_MatchesSpec()
+    public void CreateArgs_UsesXml() =>
+        Assert.Equal(["/Create", "/TN", "Kelvin", "/XML", @"C:\T\k.xml", "/F"], StartupTask.CreateArgs(@"C:\T\k.xml"));
+
+    private static XElement Parse(string xml) => XDocument.Parse(xml).Root!;
+
+    private static string Val(XElement root, params string[] path)
     {
-        Assert.Equal(
-            ["/Create", "/TN", "Kelvin", "/TR", "\"C:\\P\\Kelvin.exe\" --tray", "/SC", "ONLOGON", "/RL", "HIGHEST", "/DELAY", "0000:10", "/F"],
-            StartupTask.CreateArgs(@"C:\P\Kelvin.exe"));
+        XNamespace ns = root.Name.Namespace;
+        XElement e = root;
+        foreach (var n in path) e = e.Element(ns + n)!;
+        return e.Value;
+    }
+
+    [Fact]
+    public void CreateXml_HasSafeSettings()
+    {
+        var xml = StartupTask.CreateXml(Exe, User);
+        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"UTF-16\"?>", xml);
+        var r = Parse(xml);
+        Assert.Equal("PT0S", Val(r, "Settings", "ExecutionTimeLimit"));
+        Assert.Equal("false", Val(r, "Settings", "DisallowStartIfOnBatteries"));
+        Assert.Equal("false", Val(r, "Settings", "StopIfGoingOnBatteries"));
+        Assert.Equal("IgnoreNew", Val(r, "Settings", "MultipleInstancesPolicy"));
+        Assert.Equal("HighestAvailable", Val(r, "Principals", "Principal", "RunLevel"));
+        Assert.Equal("InteractiveToken", Val(r, "Principals", "Principal", "LogonType"));
+        Assert.Equal(User, Val(r, "Principals", "Principal", "UserId"));
+        Assert.Equal(User, Val(r, "Triggers", "LogonTrigger", "UserId"));
+        Assert.Equal("PT10S", Val(r, "Triggers", "LogonTrigger", "Delay"));
+        Assert.Equal("--tray", Val(r, "Actions", "Exec", "Arguments"));
+        Assert.Equal(Exe, Val(r, "Actions", "Exec", "Command"));
+    }
+
+    [Fact]
+    public void CreateXml_EscapesPathAndUser()
+    {
+        const string path = @"C:\Program Files\A & B\Kelvin.exe";
+        const string user = @"DOM\a<b>";
+        var r = Parse(StartupTask.CreateXml(path, user));
+        Assert.Equal(path, Val(r, "Actions", "Exec", "Command"));
+        Assert.Equal(user, Val(r, "Principals", "Principal", "UserId"));
     }
 
     [Fact]
@@ -29,18 +69,27 @@ public class StartupTaskTests
     }
 
     [Fact]
-    public void Enable_RunsCreateArgs()
+    public void Enable_WritesUtf16XmlRunsCreateAndDeletesTemp()
     {
-        string[]? seen = null;
-        StartupTask.Enable(@"C:\P\Kelvin.exe", a => { seen = a; return 0; });
-        Assert.Equal(StartupTask.CreateArgs(@"C:\P\Kelvin.exe"), seen);
+        string? path = null, content = null;
+        StartupTask.Enable(Exe, User, a =>
+        {
+            path = a[4];
+            Assert.Equal(StartupTask.CreateArgs(path), a);
+            content = File.ReadAllText(path, Encoding.Unicode);
+            return 0;
+        });
+        Assert.Equal(StartupTask.CreateXml(Exe, User), content);
+        Assert.False(File.Exists(path));
     }
 
     [Fact]
-    public void Enable_NonZeroExit_Throws()
+    public void Enable_NonZeroExit_ThrowsAndDeletesTemp()
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => StartupTask.Enable(@"C:\P\Kelvin.exe", _ => 5));
+        string? path = null;
+        var ex = Assert.Throws<InvalidOperationException>(() => StartupTask.Enable(Exe, User, a => { path = a[4]; return 5; }));
         Assert.Contains("5", ex.Message);
+        Assert.False(File.Exists(path));
     }
 
     [Fact]

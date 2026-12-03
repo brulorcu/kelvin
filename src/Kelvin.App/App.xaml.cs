@@ -32,6 +32,12 @@ public partial class App : Application
             return;
         }
 
+        if (e.Args.Contains("--baslangic-ac") || e.Args.Contains("--baslangic-kapat"))
+        {
+            Shutdown(RunStartupSwitch(e.Args.Contains("--baslangic-ac")));
+            return;
+        }
+
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         _single = new SingleInstance();
@@ -72,6 +78,21 @@ public partial class App : Application
         _single.ListenForShow(() => Dispatcher.BeginInvoke(() => _window?.ShowAndActivate()));
         _window.InitializeTray();
         if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
+    }
+
+    private static int RunStartupSwitch(bool enable)
+    {
+        try
+        {
+            if (enable) SchtasksRunner.EnableStartup();
+            else Kelvin.Core.Settings.StartupTask.Disable(SchtasksRunner.Run);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Başlangıç görevi değiştirilemedi");
+            return 1;
+        }
     }
 
     /// <summary>Clean exit: releases fans to BIOS and restores lights, then shuts the app down.</summary>

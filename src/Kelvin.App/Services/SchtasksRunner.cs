@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Kelvin.Core.Settings;
 
 namespace Kelvin.App.Services;
 
@@ -6,6 +7,10 @@ namespace Kelvin.App.Services;
 public static class SchtasksRunner
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Creates the logon task for the current user (also used by the installer via --baslangic-ac).</summary>
+    public static void EnableStartup() =>
+        StartupTask.Enable(Environment.ProcessPath ?? "", System.Security.Principal.WindowsIdentity.GetCurrent().Name, Run);
 
     public static int Run(string[] args)
     {

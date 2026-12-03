@@ -71,7 +71,7 @@ public sealed partial class StopRow : ObservableObject
         {
             if (value is double v && v == _temp) return;
             if (!_tryChangeTemp(this, value)) { RejectedTemp?.Invoke(); return; }
-            _temp = value!.Value;
+            _temp = Math.Round(value!.Value);
             OnPropertyChanged();
         }
     }
@@ -191,15 +191,15 @@ public sealed partial class LightingViewModel : ObservableObject
         PreviewBrush = shown is Rgb c ? Swatch.ToBrush(c) : null;
     }
 
-    private Profile? FindProfile(string name) => _host.Settings.Profiles.FirstOrDefault(p => p.Name == name);
-
     /// <summary>Reloads profile-dependent state when the active profile changes.</summary>
     private void SyncProfile(string name)
     {
         if (name == _loadedProfile) return;
+        var profiles = _host.TryProfilesSnapshot();
+        if (profiles == null) return; // list changing on the loop thread; retry next tick
         _loadedProfile = name;
         ProfileTitle = $"Düzenlenen profil: {name}";
-        var light = FindProfile(name)?.Light ?? new LightSettings();
+        var light = profiles.FirstOrDefault(p => p.Name == name)?.Light ?? new LightSettings();
         _syncing = true;
         EffectIndex = (int)light.Effect;
         ShowColor = light.Effect is LightEffect.Static or LightEffect.Breathing;

@@ -109,7 +109,7 @@
             <ui:Card Padding="16" Margin="0,0,0,12">
                 <StackPanel>
                     <TextBlock Text="Işıklar" FontWeight="SemiBold" Margin="0,0,0,8" />
-                    <ui:Button Content="Işıkları ilk hâline döndür" Command="{Binding RestoreLightsCommand}" />
+                    <ui:Button Content="Işıkları ilk hâline döndür" Command="{Binding RestoreLightsCommand}" IsEnabled="{Binding RgbAvailable}" />
                     <TextBlock Text="Sıcaklık Göstergesi açıksa renk sıcaklık değişince yeniden ayarlanır."
                                Style="{StaticResource Muted}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" />
                     <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Muted}" Margin="0,6,0,0" />
