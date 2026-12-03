@@ -48,8 +48,8 @@ public sealed class LhmHardware : ISensorSource, IFanController, IDisposable
                         .Select(f => new FanReading(f.Name, Value(f), GpuFanPercent(gpu, f.Name))).ToList();
 
                 return new SensorSnapshot(
-                    Find(cpu, SensorType.Temperature, "Core (Tctl/Tdie)"),
-                    Find(gpu, SensorType.Temperature, "GPU Core"),
+                    SensorValues.Temperature(Raw(cpu, SensorType.Temperature, "Core (Tctl/Tdie)")),
+                    SensorValues.Temperature(Raw(gpu, SensorType.Temperature, "GPU Core")),
                     Find(cpu, SensorType.Load, "CPU Total"),
                     Find(gpu, SensorType.Load, "GPU Core"),
                     fans, gpuFans);
@@ -114,6 +114,9 @@ public sealed class LhmHardware : ISensorSource, IFanController, IDisposable
 
     private static double? Find(IHardware? hw, SensorType type, string name) =>
         hw == null ? null : Value(hw.Sensors.FirstOrDefault(s => s.SensorType == type && s.Name == name));
+
+    private static float? Raw(IHardware? hw, SensorType type, string name) =>
+        hw?.Sensors.FirstOrDefault(s => s.SensorType == type && s.Name == name)?.Value;
 
     private static double? Value(ISensor? s) =>
         s?.Value is float v && !float.IsNaN(v) ? v : null;
