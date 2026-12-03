@@ -1,12 +1,50 @@
-﻿<Window x:Class="Kelvin.App.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Kelvin.App"
-        mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
+<ui:FluentWindow x:Class="Kelvin.App.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:tray="http://schemas.lepo.co/wpfui/2022/xaml/tray"
+                 xmlns:pages="clr-namespace:Kelvin.App.Pages"
+                 Title="Kelvin" Width="1000" Height="680" MinWidth="760" MinHeight="520"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica"
+                 WindowStartupLocation="CenterScreen">
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
+        <ui:TitleBar x:Name="TitleBar" Grid.Row="0" Title="Kelvin" />
+
+        <StackPanel Grid.Row="1" Margin="12,0,12,0">
+            <ui:InfoBar x:Name="MsiBar" Title="MSI Center çalışıyor"
+                        Message="MSI Center ayarlarınızı ezebilir; kaldırmanız önerilir."
+                        Severity="Warning" IsClosable="True" IsOpen="False" Margin="0,0,0,6" />
+            <ui:InfoBar x:Name="CpuLostBar" Title="Uyarı"
+                        Message="CPU sıcaklığı okunamıyor — fanlar %100'de."
+                        Severity="Error" IsClosable="False" IsOpen="False" Margin="0,0,0,6" />
+            <ui:InfoBar x:Name="EmergencyBar" Title="Uyarı"
+                        Message="Aşırı sıcaklık — fanlar %100'de."
+                        Severity="Warning" IsClosable="False" IsOpen="False" Margin="0,0,0,6" />
+        </StackPanel>
+
+        <ui:NavigationView x:Name="RootNavigation" Grid.Row="2" PaneDisplayMode="Left" IsBackButtonVisible="Collapsed">
+            <ui:NavigationView.MenuItems>
+                <ui:NavigationViewItem Content="Ana Sayfa" Icon="{ui:SymbolIcon Home24}"
+                                       TargetPageType="{x:Type pages:DashboardPage}" />
+                <ui:NavigationViewItem Content="Fanlar" Icon="{ui:SymbolIcon WeatherDuststorm24}"
+                                       TargetPageType="{x:Type pages:FansPage}" />
+                <ui:NavigationViewItem Content="Aydınlatma" Icon="{ui:SymbolIcon Lightbulb24}"
+                                       TargetPageType="{x:Type pages:LightingPage}" />
+            </ui:NavigationView.MenuItems>
+            <ui:NavigationView.FooterMenuItems>
+                <ui:NavigationViewItem Content="Ayarlar" Icon="{ui:SymbolIcon Settings24}"
+                                       TargetPageType="{x:Type pages:SettingsPage}" />
+            </ui:NavigationView.FooterMenuItems>
+        </ui:NavigationView>
+
+        <tray:NotifyIcon x:Name="TrayIcon" Grid.Row="0" MenuOnRightClick="True" FocusOnLeftClick="False"
+                         TooltipText="Kelvin" LeftDoubleClick="OnTrayDoubleClick" />
     </Grid>
-</Window>
+</ui:FluentWindow>

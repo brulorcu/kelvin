@@ -1,14 +1,21 @@
 using System.Windows;
+using Kelvin.App.Services;
+using Wpf.Ui.Appearance;
 
 namespace Kelvin.App;
 
-/// <summary>
-/// Interaction logic for App.xaml
-/// </summary>
 public partial class App : Application
 {
+    private SingleInstance? _single;
+    private EngineHost? _host;
+    private MainWindow? _window;
+    private int _exiting;
+
+    public bool IsExiting => Volatile.Read(ref _exiting) != 0;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Headless diagnostics first (ruling R3), before the single-instance check.
         if (e.Args.Contains("--tani"))
         {
             Diagnostics.Run();
@@ -21,6 +28,74 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
+
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        _single = new SingleInstance();
+        if (!_single.TryAcquire())
+        {
+            SingleInstance.SignalFirst();
+            _single.Dispose();
+            Shutdown(0);
+            return;
+        }
+
         base.OnStartup(e);
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Log.Error(args.Exception, "DispatcherUnhandledException");
+            args.Handled = true;
+            ExitNow();
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            Log.Write($"UnhandledException: {args.ExceptionObject}");
+            _host?.StopBlocking();
+        };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => _host?.StopBlocking();
+        SessionEnding += (_, _) =>
+        {
+            Interlocked.Exchange(ref _exiting, 1);
+            _host?.StopBlocking();
+        };
+
+        ApplicationThemeManager.ApplySystemTheme();
+
+        _host = new EngineHost();
+        _host.Start();
+
+        _window = new MainWindow(_host, this);
+        _single.ListenForShow(() => Dispatcher.BeginInvoke(() => _window?.ShowAndActivate()));
+        _window.InitializeTray();
+        if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
+    }
+
+    /// <summary>Clean exit: releases fans to BIOS and restores lights, then shuts the app down.</summary>
+    public async Task RequestExitAsync()
+    {
+        Interlocked.Exchange(ref _exiting, 1);
+        try
+        {
+            if (_host != null) await _host.StopAsync();
+        }
+        catch (Exception ex) { Log.Error(ex, "RequestExit"); }
+        _window?.DisposeTray();
+        Shutdown();
+    }
+
+    private void ExitNow()
+    {
+        Interlocked.Exchange(ref _exiting, 1);
+        try { _host?.StopBlocking(); } catch { }
+        try { _window?.DisposeTray(); } catch { }
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { _host?.StopBlocking(); } catch { }
+        _single?.Dispose();
+        base.OnExit(e);
     }
 }
