@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using Kelvin.Core.Hardware;
+using Kelvin.Core.Settings;
 using Kelvin.Hardware;
 
 namespace Kelvin.App;
@@ -34,6 +35,12 @@ public static class Diagnostics
             foreach (var f in snap.Fans) sb.AppendLine($"  {f.ChannelId,-16} devir={Fmt(f.Rpm)} rpm  hiz={Fmt(f.Percent)} %");
             sb.AppendLine("GPU fanlari (salt okunur):");
             foreach (var f in snap.GpuFans) sb.AppendLine($"  {f.ChannelId,-16} devir={Fmt(f.Rpm)} rpm  hiz={Fmt(f.Percent)} %");
+            sb.AppendLine();
+            var power = new PowerModeService();
+            var perfOk = power.TrySet(PowerMode.Performance);
+            Thread.Sleep(2000);
+            var balancedOk = power.TrySet(PowerMode.Balanced);
+            sb.AppendLine($"Guc modu testi: Performans={perfOk}, Dengeli={balancedOk}");
             File.WriteAllText(path, sb.ToString());
         }
         catch (Exception ex)
