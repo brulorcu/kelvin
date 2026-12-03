@@ -1,0 +1,7 @@
+bin/
+obj/
+*.user
+.vs/
+.superpowers/
+installer/Output/
+installer/redist/
