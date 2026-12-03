@@ -14,6 +14,7 @@ public sealed class SafetyMonitor
     {
         var cpu = Valid(cpuC);
         var gpu = Valid(gpuC);
+        if (double.IsNaN(seconds) || seconds < 0) seconds = 0;
 
         _cpuMissing = cpu is null ? _cpuMissing + 1 : 0;
         _gpuMissing = gpu is null ? _gpuMissing + 1 : 0;

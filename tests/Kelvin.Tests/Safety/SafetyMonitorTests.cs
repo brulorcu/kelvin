@@ -74,4 +74,81 @@ public class SafetyMonitorTests
         Assert.True(m.Update(null, 60, 1).Emergency);
         Assert.False(m.Update(80, null, 1).Emergency);
     }
+
+    [Fact]
+    public void SingleLongTick_TriggersEmergency()
+    {
+        Assert.True(new SafetyMonitor().Update(95, 60, 3).Emergency);
+    }
+
+    [Fact]
+    public void FractionalSeconds_Accumulate()
+    {
+        var m = new SafetyMonitor();
+        Assert.False(m.Update(95, 60, 1.5).Emergency);
+        Assert.True(m.Update(95, 60, 1.5).Emergency);
+    }
+
+    [Fact]
+    public void ReleaseBoundaries_StayInEmergency()
+    {
+        var m = InEmergency();
+        Assert.True(m.Update(88, 60, 1).Emergency);
+        Assert.True(m.Update(87, 80, 1).Emergency);
+    }
+
+    [Fact]
+    public void Loss_MustBeConsecutive()
+    {
+        var m = new SafetyMonitor();
+        m.Update(null, 60, 1);
+        m.Update(null, 60, 1);
+        m.Update(60, 60, 1);
+        Assert.False(m.Update(null, 60, 1).CpuLost);
+    }
+
+    [Fact]
+    public void CpuNaN_CountsAsMissing()
+    {
+        var m = new SafetyMonitor();
+        SafetyState s = default!;
+        for (int i = 0; i < 3; i++) s = m.Update(double.NaN, 60, 1);
+        Assert.True(s.CpuLost);
+    }
+
+    [Fact]
+    public void GpuSpike_ResetsAccumulator()
+    {
+        var m = new SafetyMonitor();
+        foreach (var g in new double[] { 88, 88, 60, 88 })
+            Assert.False(m.Update(60, g, 1).Emergency);
+    }
+
+    [Fact]
+    public void Emergency_CanRetriggerAfterRelease()
+    {
+        var m = InEmergency();
+        Assert.False(m.Update(60, 60, 1).Emergency);
+        Assert.False(m.Update(95, 60, 1).Emergency);
+        Assert.False(m.Update(95, 60, 1).Emergency);
+        Assert.True(m.Update(95, 60, 1).Emergency);
+    }
+
+    [Fact]
+    public void ZeroSeconds_NeverTriggers()
+    {
+        var m = new SafetyMonitor();
+        for (int i = 0; i < 5; i++) Assert.False(m.Update(95, 60, 0).Emergency);
+    }
+
+    [Fact]
+    public void NegativeOrNaNSeconds_AreIgnored()
+    {
+        var m = new SafetyMonitor();
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.False(m.Update(95, 60, -1).Emergency);
+            Assert.False(m.Update(95, 60, double.NaN).Emergency);
+        }
+    }
 }
