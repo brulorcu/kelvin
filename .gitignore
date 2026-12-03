@@ -5,3 +5,5 @@ obj/
 .superpowers/
 installer/Output/
 installer/redist/
+deneme/bin/
+deneme/obj/
