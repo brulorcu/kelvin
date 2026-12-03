@@ -29,7 +29,8 @@ public sealed partial class ProfileItem : ObservableObject
 /// <summary>Dashboard state. Updated only from <see cref="EngineHost.Updated"/>; call <see cref="Attach"/>/<see cref="Detach"/> with the page lifetime.</summary>
 public sealed partial class DashboardViewModel : ObservableObject
 {
-    private static readonly Brush OffBrush = Frozen(new SolidColorBrush(Color.FromRgb(128, 128, 128)));
+    private static Brush OffBrush =>
+        System.Windows.Application.Current?.TryFindResource("TextFillColorDisabledBrush") as Brush ?? Brushes.Gray;
 
     private readonly EngineHost _host;
     private readonly Dispatcher _dispatcher;
@@ -92,13 +93,16 @@ public sealed partial class DashboardViewModel : ObservableObject
         if (sensors.GpuTempC is double gpu) _gpuHistory.Add(gpu);
         GpuValues = _gpuHistory.Values;
 
-        // Every ChannelState is an engine-managed channel, so all of them are listed.
+        // Unmanaged channels (empty headers) are hidden unless something is spinning on them (then BIOS owns it).
         Replace(Fans, state.Channels
-            .Select(c => new FanRow(c.DisplayName, FormatRpm(c.Rpm), $"hedef %{c.TargetPercent:0}")));
-        Replace(GpuFans, sensors.GpuFans.Select((f, i) => new FanRow($"GPU Fan {i + 1}", FormatRpm(f.Rpm), "")));
+            .Where(c => c.Managed || c.Rpm > 0)
+            .Select(c => new FanRow(c.DisplayName, FormatRpm(c.Rpm), c.Managed ? $"hedef %{c.TargetPercent:0}" : "BIOS")));
+        Replace(GpuFans, sensors.GpuFans.Select((f, i) => new FanRow($"GPU Fanı {i + 1}", FormatRpm(f.Rpm), "")));
 
         RefreshProfiles(state.ActiveProfile);
 
+        var effect = _host.Settings.Profiles.FirstOrDefault(p => p.Name == state.ActiveProfile)?.Light.Effect;
+        LightEffectName = EffectName(effect);
         if (state.LightColor is { } c)
         {
             LightBrush = Frozen(new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)));
@@ -107,9 +111,9 @@ public sealed partial class DashboardViewModel : ObservableObject
         else
         {
             LightBrush = OffBrush;
-            LightStatus = "Kapalı";
+            // The effect name already reads "Kapalı" when the effect is off; don't repeat it.
+            LightStatus = effect == LightEffect.Off ? "" : "Kapalı";
         }
-        LightEffectName = EffectName(_host.Settings.Profiles.FirstOrDefault(p => p.Name == state.ActiveProfile)?.Light.Effect);
     }
 
     private void RefreshProfiles(string active)

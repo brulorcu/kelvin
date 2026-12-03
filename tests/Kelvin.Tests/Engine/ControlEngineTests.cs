@@ -46,6 +46,18 @@ public class ControlEngineTests
     }
 
     [Fact]
+    public void Tick_ChannelState_MarksOnlyManagedChannels()
+    {
+        _sensors.Cpu = 50;
+        var state = Run(Engine(), 2);
+
+        Assert.False(state.Channels.Single(c => c.Id == Case3).Managed);
+        Assert.True(state.Channels.Single(c => c.Id == Cpu).Managed);
+        Assert.True(state.Channels.Single(c => c.Id == Pump).Managed);
+        Assert.True(state.Channels.Single(c => c.Id == Case1).Managed);
+    }
+
+    [Fact]
     public void Tick_Normal_SetsRadiatorFromCurve()
     {
         _sensors.Cpu = 75;

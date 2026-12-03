@@ -89,8 +89,9 @@ public sealed class ControlEngine
             var reading = snapshot.Fans.FirstOrDefault(f => f.ChannelId == id);
             var role = ChannelRoles.RoleOf(id);
             double? target = null;
+            bool managed = IsManaged(id, role, reading, profile, settings);
 
-            if (IsManaged(id, role, reading, profile, settings))
+            if (managed)
             {
                 target = Target(id, role, reading, profile, settings, cpuAvg, gpuAvg, safety, fullSpeed, seconds);
                 try { _fans.Set(id, target.Value); }
@@ -102,7 +103,8 @@ public sealed class ControlEngine
                 settings.ChannelNames?.GetValueOrDefault(id) ?? id,
                 role,
                 reading?.Rpm,
-                target ?? reading?.Percent ?? 0));
+                target ?? reading?.Percent ?? 0,
+                managed));
         }
 
         bool rgbOk = UpdateGauge(profile, settings, cpuAvg, seconds);
@@ -120,7 +122,7 @@ public sealed class ControlEngine
         {
             try { _fans.Set(id, 100); }
             catch { /* keep going */ }
-            channels.Add(new ChannelState(id, id, ChannelRoles.RoleOf(id), null, 100));
+            channels.Add(new ChannelState(id, id, ChannelRoles.RoleOf(id), null, 100, true));
         }
         foreach (var regulator in _regulators.Values) regulator.Reset(100);
 

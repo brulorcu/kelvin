@@ -5,7 +5,7 @@ using Kelvin.Core.Settings;
 
 namespace Kelvin.Core.Engine;
 
-public sealed record ChannelState(string Id, string DisplayName, ChannelRole Role, double? Rpm, double TargetPercent);
+public sealed record ChannelState(string Id, string DisplayName, ChannelRole Role, double? Rpm, double TargetPercent, bool Managed);
 
 public sealed record EngineState(
     SensorSnapshot Sensors,
