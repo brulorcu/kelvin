@@ -24,7 +24,7 @@ public readonly record struct Rgb(byte R, byte G, byte B)
         return (h, s, max);
     }
 
-    internal static Rgb FromHsv(double h, double s, double v)
+    public static Rgb FromHsv(double h, double s, double v)
     {
         double c = v * s;
         double hp = h / 60.0;

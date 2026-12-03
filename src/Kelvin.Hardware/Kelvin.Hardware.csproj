@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Kelvin.Core\Kelvin.Core.csproj" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="HidSharp" Version="2.6.4" />
   </ItemGroup>
 
   <PropertyGroup>

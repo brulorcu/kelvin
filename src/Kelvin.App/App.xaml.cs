@@ -15,6 +15,12 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
+        if (e.Args.Contains("--rgb-tarama"))
+        {
+            RgbDiagnostics.Run();
+            Shutdown(0);
+            return;
+        }
         base.OnStartup(e);
     }
 }
