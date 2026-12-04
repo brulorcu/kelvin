@@ -21,6 +21,9 @@
             <ui:InfoBar x:Name="MsiBar" Title="MSI Center çalışıyor"
                         Message="MSI Center ayarlarınızı ezebilir; kaldırmanız önerilir."
                         Severity="Warning" IsClosable="True" IsOpen="False" Margin="0,0,0,6" />
+            <ui:InfoBar x:Name="HardwareBar" Title="Hata"
+                        Message="Donanıma erişilemiyor (PawnIO sürücüsü kurulu mu?) — fanlar BIOS denetiminde."
+                        Severity="Error" IsClosable="False" IsOpen="False" Margin="0,0,0,6" />
             <ui:InfoBar x:Name="CpuLostBar" Title="Uyarı"
                         Message="CPU sıcaklığı okunamıyor — fanlar %100'de."
                         Severity="Error" IsClosable="False" IsOpen="False" Margin="0,0,0,6" />

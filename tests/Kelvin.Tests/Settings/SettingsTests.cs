@@ -136,6 +136,37 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void Load_UnreadableFile_ThrowsAndLeavesFileUntouched()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, "{\"ActiveProfile\":\"Sessiz\"}");
+
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() => new SettingsStore(FilePath).Load());
+        }
+
+        Assert.True(File.Exists(FilePath));
+        Assert.False(File.Exists(Path.Combine(_dir, "ayarlar.bozuk.json")));
+        Assert.Equal("{\"ActiveProfile\":\"Sessiz\"}", File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public void BackupExisting_CopiesFileToYedek_AndIsNoOpWhenMissing()
+    {
+        var store = new SettingsStore(FilePath);
+        store.BackupExisting(); // no file: nothing happens
+        Assert.False(File.Exists(Path.Combine(_dir, "ayarlar.yedek.json")));
+
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, "eski");
+        store.BackupExisting();
+
+        Assert.Equal("eski", File.ReadAllText(Path.Combine(_dir, "ayarlar.yedek.json")));
+        Assert.Equal("eski", File.ReadAllText(FilePath));
+    }
+
+    [Fact]
     public void Load_SanitizesUnsortedAndBelowFloorCurves()
     {
         var store = new SettingsStore(FilePath);

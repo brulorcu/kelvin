@@ -378,6 +378,41 @@ public class ControlEngineTests
     }
 
     [Fact]
+    public void StaticLight_FailedApply_RetriedOnLaterTicksUntilSuccess_ThenStops()
+    {
+        Active.Light = new LightSettings(LightEffect.Static, new Rgb(1, 2, 3), 4);
+        var engine = Engine();
+        _rgb.Throw = true;
+        engine.ApplyActiveProfile();
+        Assert.Equal(1, _rgb.ApplyCount);
+        Assert.Null(_rgb.LastApplied);
+
+        Run(engine, 3); // under 5 s since the failure: no retry yet
+        Assert.Equal(1, _rgb.ApplyCount);
+
+        _rgb.Throw = false;
+        Run(engine, 3); // 5 s passed: retry succeeds
+        Assert.Equal(2, _rgb.ApplyCount);
+        Assert.Equal((LightEffect.Static, new Rgb(1, 2, 3), 4), _rgb.LastApplied);
+
+        Run(engine, 20); // applied once successfully: no more sends
+        Assert.Equal(2, _rgb.ApplyCount);
+    }
+
+    [Fact]
+    public void StaticLight_StillFailing_RetriesAtMostOncePerFiveSeconds()
+    {
+        Active.Light = new LightSettings(LightEffect.Breathing, new Rgb(1, 2, 3), 4);
+        var engine = Engine();
+        _rgb.Throw = true;
+        engine.ApplyActiveProfile();
+
+        Run(engine, 10);
+
+        Assert.InRange(_rgb.ApplyCount, 2, 3);
+    }
+
+    [Fact]
     public void ApplyActiveProfile_SetsPowerModeAndLight()
     {
         _settings.ActiveProfile = BuiltInProfiles.Performance;

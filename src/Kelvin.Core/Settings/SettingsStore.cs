@@ -45,6 +45,14 @@ public sealed class SettingsStore
         else File.Move(tmp, _path);
     }
 
+    /// <summary>Copies the existing settings file to ayarlar.yedek.json (no-op when there is none). Throws on IO failure.</summary>
+    public void BackupExisting()
+    {
+        if (!File.Exists(_path)) return;
+        var dir = Path.GetDirectoryName(Path.GetFullPath(_path))!;
+        File.Copy(_path, Path.Combine(dir, "ayarlar.yedek.json"), overwrite: true);
+    }
+
     private void MoveToCorrupt()
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(_path))!;

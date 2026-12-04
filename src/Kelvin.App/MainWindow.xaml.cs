@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using Kelvin.App.Pages;
 using Kelvin.App.Services;
 using Kelvin.Core.Engine;
+using Kelvin.Core.Safety;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
 using MenuItem = System.Windows.Controls.MenuItem;
@@ -30,6 +31,8 @@ public partial class MainWindow : FluentWindow
         MsiBar.IsOpen = host.MsiConflicts.Count > 0;
         Loaded += (_, _) => RootNavigation.Navigate(typeof(DashboardPage));
         host.Updated += OnHostUpdated;
+        host.HardwareFaultChanged += OnHardwareFaultChanged;
+        Loaded += (_, _) => ApplyHardwareFault();
     }
 
     public void ShowAndActivate()
@@ -56,6 +59,7 @@ public partial class MainWindow : FluentWindow
     public void DisposeTray()
     {
         _host.Updated -= OnHostUpdated;
+        _host.HardwareFaultChanged -= OnHardwareFaultChanged;
         if (!_trayRegistered) return;
         _trayRegistered = false;
         try { TrayIcon.Unregister(); TrayIcon.Dispose(); } catch { }
@@ -114,15 +118,40 @@ public partial class MainWindow : FluentWindow
     private void OnHostUpdated(EngineState state) =>
         Dispatcher.BeginInvoke(() => ApplyState(state));
 
+    private void OnHardwareFaultChanged() =>
+        Dispatcher.BeginInvoke(ApplyHardwareFault);
+
+    private void ApplyHardwareFault()
+    {
+        string? fault = _host.HardwareFault;
+        HardwareBar.IsOpen = fault != null;
+        if (fault != null)
+        {
+            CpuLostBar.IsOpen = false; // "fans at 100%" would be wrong: nothing is being controlled
+            if (_trayRegistered) TrayIcon.TooltipText = $"Kelvin · UYARI: {fault}";
+        }
+    }
+
     private void ApplyState(EngineState state)
     {
-        CpuLostBar.IsOpen = state.Safety.CpuLost;
+        bool fault = _host.HardwareFault != null;
+        CpuLostBar.IsOpen = state.Safety.CpuLost && !fault;
         EmergencyBar.IsOpen = state.Safety.Emergency;
+        HardwareBar.IsOpen = fault;
         RefreshTrayMenuIfNeeded(state.ActiveProfile);
         RefreshProfileChecks(state.ActiveProfile);
 
         string cpu = state.CpuAvgC is double c ? $"{c:0}" : "—";
-        TrayIcon.TooltipText = $"Kelvin · CPU {cpu} °C · {state.ActiveProfile}";
+        TrayIcon.TooltipText = TrayTooltip(_host.HardwareFault, state.Safety, cpu, state.ActiveProfile);
+    }
+
+    // WPF-UI.Tray has no balloon API, so warnings are shown in the tooltip and the in-window bars.
+    internal static string TrayTooltip(string? hardwareFault, SafetyState safety, string cpu, string profile)
+    {
+        if (hardwareFault != null) return $"Kelvin · UYARI: {hardwareFault}";
+        if (safety.CpuLost) return "Kelvin · UYARI: CPU sıcaklığı okunamıyor — fanlar %100";
+        if (safety.Emergency) return "Kelvin · UYARI: Aşırı sıcaklık — fanlar %100";
+        return $"Kelvin · CPU {cpu} °C · {profile}";
     }
 
     protected override void OnClosing(CancelEventArgs e)

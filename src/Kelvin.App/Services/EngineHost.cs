@@ -33,6 +33,8 @@ public sealed class EngineHost
     private bool _settingsDirty;
     private DateTime _lastSave = DateTime.MinValue;
     private bool _stopRequested;
+    private bool _loadFailed; // settings file exists but could not be read: never overwrite it silently
+    private volatile string? _hardwareFault;
 
     public EngineHost()
     {
@@ -42,11 +44,18 @@ public sealed class EngineHost
         {
             Log.Error(ex, "Ayarlar okunamadı, varsayılanlar kullanılıyor");
             _settings = AppSettings.CreateDefault();
+            _loadFailed = true;
         }
     }
 
     /// <summary>Last engine state (null before the first tick).</summary>
     public EngineState? Latest => _latest;
+
+    /// <summary>Why the hardware is unreachable (null when fine). Read from any thread.</summary>
+    public string? HardwareFault => _hardwareFault;
+
+    /// <summary>Raised on the loop thread when <see cref="HardwareFault"/> is set. UI subscribers must marshal to their dispatcher.</summary>
+    public event Action? HardwareFaultChanged;
 
     /// <summary>Raised on the loop thread after each tick. UI subscribers must marshal to their dispatcher.</summary>
     public event Action<EngineState>? Updated;
@@ -89,14 +98,39 @@ public sealed class EngineHost
         {
             change(_settings);
             if (reapplyProfile) _engine?.ApplyActiveProfile();
-            _settingsDirty = true;
+            MarkDirtyByUser();
         });
     }
 
     /// <summary>Puts the lights back to what they were before Kelvin first touched them (backup file).</summary>
     public void RestoreLights() => Enqueue(() => _rgb?.RestoreBackup());
 
-    public void SaveSettings() => Enqueue(SaveNow);
+    public void SaveSettings() => Enqueue(() =>
+    {
+        if (ResolveLoadFailure()) SaveNow();
+    });
+
+    /// <summary>A deliberate user change after a failed load: keep the old file as ayarlar.yedek.json, then allow saving.</summary>
+    private void MarkDirtyByUser()
+    {
+        if (ResolveLoadFailure()) _settingsDirty = true;
+    }
+
+    private bool ResolveLoadFailure()
+    {
+        if (!_loadFailed) return true;
+        try
+        {
+            _store.BackupExisting();
+            _loadFailed = false;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Eski ayar dosyası yedeklenemedi, kaydedilmeyecek");
+            return false;
+        }
+    }
 
     public async Task StopAsync()
     {
@@ -144,7 +178,15 @@ public sealed class EngineHost
         MysticLightDevice? rgb = null;
         try
         {
-            hardware = new LhmHardware();
+            try { hardware = new LhmHardware(); }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Donanıma erişilemedi");
+                SetHardwareFault();
+                IdleUntilStopped();
+                return;
+            }
+
             rgb = new MysticLightDevice(Path.Combine(_dir, "rgb_yedek.bin"));
             _rgb = rgb;
             var engine = new ControlEngine(hardware, hardware, rgb, new PowerModeService(), () => _settings);
@@ -154,6 +196,7 @@ public sealed class EngineHost
 
             SafeRun(engine.ApplyActiveProfile, "Profil uygulanamadı");
 
+            bool checkedChannels = false;
             var clock = Stopwatch.StartNew();
             double last = 0;
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
@@ -164,6 +207,11 @@ public sealed class EngineHost
                 double elapsed = now - last;
                 last = now;
                 SafeRun(() => engine.Tick(elapsed), "Motor turu");
+                if (!checkedChannels)
+                {
+                    checkedChannels = true;
+                    if (hardware.Channels.Count == 0) SetHardwareFault();
+                }
                 SaveIfDue();
             }
             while (WaitNextTick(timer));
@@ -178,6 +226,24 @@ public sealed class EngineHost
         }
     }
 
+    private void SetHardwareFault()
+    {
+        _hardwareFault = "Donanıma erişilemiyor (PawnIO sürücüsü kurulu mu?) — fanlar BIOS denetiminde.";
+        SafeRun(() => HardwareFaultChanged?.Invoke(), "HardwareFaultChanged aboneliği");
+    }
+
+    /// <summary>Hardware is unreachable: stay alive (window, tray, settings) until stop is requested.</summary>
+    private void IdleUntilStopped()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        do
+        {
+            DrainQueue();
+            SaveIfDue();
+        }
+        while (WaitNextTick(timer));
+    }
+
     private bool WaitNextTick(PeriodicTimer timer)
     {
         try { return timer.WaitForNextTickAsync(_cts.Token).AsTask().GetAwaiter().GetResult(); }
@@ -186,10 +252,10 @@ public sealed class EngineHost
 
     private void ShutDown(LhmHardware? hardware, MysticLightDevice? rgb)
     {
+        // Fans back to BIOS and lights restored first; queued actions then become no-ops on the engine.
+        SafeRun(() => _engine?.Shutdown(), "Motor kapatılamadı");
         SafeRun(DrainQueue, "Kuyruk boşaltılamadı");
         if (_settingsDirty) SafeRun(SaveNow, "Ayarlar kaydedilemedi");
-        SafeRun(() => _engine?.Shutdown(), "Motor kapatılamadı");
-        if (_settingsDirty) SafeRun(SaveNow, "Ayarlar kaydedilemedi"); // Shutdown may have changed settings
         SafeRun(() => rgb?.Dispose(), "RGB kapatılamadı");
         SafeRun(() => hardware?.Dispose(), "Donanım kapatılamadı");
     }
@@ -206,6 +272,7 @@ public sealed class EngineHost
 
     private void SaveNow()
     {
+        if (_loadFailed) return; // never overwrite a file we could not read
         _settingsDirty = false;
         _lastSave = DateTime.UtcNow;
         try { _store.Save(_settings); }

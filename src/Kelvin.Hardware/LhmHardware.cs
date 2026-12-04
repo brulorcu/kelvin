@@ -15,14 +15,22 @@ public sealed class LhmHardware : ISensorSource, IFanController, IDisposable
     public LhmHardware()
     {
         _computer = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true };
-        _computer.Open();
-        foreach (var board in _computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard))
-            foreach (var sub in board.SubHardware.Where(s => s.HardwareType == HardwareType.SuperIO))
-            {
-                _superIo.Add(sub);
-                foreach (var s in sub.Sensors.Where(s => s.SensorType == SensorType.Control && s.Control != null))
-                    _controls.TryAdd(s.Name, s);
-            }
+        try
+        {
+            _computer.Open();
+            foreach (var board in _computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard))
+                foreach (var sub in board.SubHardware.Where(s => s.HardwareType == HardwareType.SuperIO))
+                {
+                    _superIo.Add(sub);
+                    foreach (var s in sub.Sensors.Where(s => s.SensorType == SensorType.Control && s.Control != null))
+                        _controls.TryAdd(s.Name, s);
+                }
+        }
+        catch
+        {
+            try { _computer.Close(); } catch { /* keep the original failure */ }
+            throw;
+        }
         Channels = _controls.Keys.ToList();
     }
 
@@ -68,7 +76,7 @@ public sealed class LhmHardware : ISensorSource, IFanController, IDisposable
             if (!_controls.TryGetValue(channelId, out var sensor))
                 throw new ArgumentException($"Unknown fan channel: {channelId}", nameof(channelId));
             if (_disposed) return;
-            var clamped = double.IsNaN(percent) ? 0 : Math.Clamp(percent, 0, 100);
+            var clamped = double.IsNaN(percent) ? 100 : Math.Clamp(percent, 0, 100);
             sensor.Control!.SetSoftware((float)clamped);
         }
     }

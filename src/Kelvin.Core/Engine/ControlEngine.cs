@@ -13,6 +13,7 @@ namespace Kelvin.Core.Engine;
 public sealed class ControlEngine
 {
     private const int AverageWindow = 5;
+    private const double StaticRetrySeconds = 5;
     private const string RadiatorChannel = "CPU Fan";
     private const string CaseTemplateChannel = "System Fan #1";
 
@@ -31,6 +32,8 @@ public sealed class ControlEngine
     private Rgb? _lastSentColor;
     private double _secondsSinceLightSend = double.PositiveInfinity;
     private bool _shutDown;
+    private bool _staticLightPending;
+    private double _secondsSinceStaticTry;
     private EngineState? _last;
 
     public ControlEngine(ISensorSource sensors, IFanController fans, IRgbController rgb, IPowerModeService power, Func<AppSettings> settings)
@@ -108,6 +111,7 @@ public sealed class ControlEngine
         }
 
         bool rgbOk = UpdateGauge(profile, settings, cpuAvg, seconds);
+        RetryStaticLight(seconds);
 
         return new EngineState(
             snapshot, cpuAvg, gpuAvg, safety, channels,
@@ -139,6 +143,7 @@ public sealed class ControlEngine
         catch { /* power mode is best effort */ }
 
         var light = profile.Light;
+        _staticLightPending = false;
         if (light.Effect == LightEffect.TemperatureGauge)
         {
             _lastSentColor = null;
@@ -148,9 +153,32 @@ public sealed class ControlEngine
         }
         else
         {
-            try { _rgb.Apply(light.Effect, light.Color, light.Brightness); }
-            catch { /* lighting never affects fan control */ }
+            TryApplyStaticLight();
         }
+    }
+
+    /// <summary>Static/Breathing/Off are one-shot; when the send fails they are retried (at most every 5 s) until one succeeds.</summary>
+    private void TryApplyStaticLight()
+    {
+        var light = ActiveProfileOf(_settings()).Light;
+        if (light.Effect == LightEffect.TemperatureGauge) { _staticLightPending = false; return; }
+        try
+        {
+            _rgb.Apply(light.Effect, light.Color, light.Brightness);
+            _staticLightPending = false;
+        }
+        catch
+        {
+            _staticLightPending = true; // lighting never affects fan control
+            _secondsSinceStaticTry = 0;
+        }
+    }
+
+    private void RetryStaticLight(double seconds)
+    {
+        if (!_staticLightPending) return;
+        _secondsSinceStaticTry += seconds;
+        if (_secondsSinceStaticTry >= StaticRetrySeconds) TryApplyStaticLight();
     }
 
     public void OnResume()

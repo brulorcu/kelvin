@@ -67,8 +67,8 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Error(args.Exception, "DispatcherUnhandledException");
-            args.Handled = true;
-            ExitNow();
+            args.Handled = true; // a UI glitch must not take the fan controller down
+            if (TooManyUiExceptions()) ExitNow();
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
@@ -91,6 +91,19 @@ public partial class App : Application
         _single.ListenForShow(() => Dispatcher.BeginInvoke(() => _window?.ShowAndActivate()));
         _window.InitializeTray();
         if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
+    }
+
+    private const int MaxUiExceptions = 20;
+    private static readonly TimeSpan UiExceptionWindow = TimeSpan.FromSeconds(60);
+    private readonly Queue<DateTime> _uiExceptions = new();
+
+    /// <summary>Records a UI exception; true when more than 20 happened within 60 s (UI is stuck in a failure loop).</summary>
+    private bool TooManyUiExceptions()
+    {
+        var now = DateTime.UtcNow;
+        _uiExceptions.Enqueue(now);
+        while (_uiExceptions.Count > 0 && now - _uiExceptions.Peek() > UiExceptionWindow) _uiExceptions.Dequeue();
+        return _uiExceptions.Count > MaxUiExceptions;
     }
 
     private static int RunStartupSwitch(bool enable)
