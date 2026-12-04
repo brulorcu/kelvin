@@ -10,6 +10,7 @@ public partial class App : Application
     private EngineHost? _host;
     private MainWindow? _window;
     private int _exiting;
+    private int _exitRequested;
 
     /// <summary>Engine host for pages (created in OnStartup, before any page exists).</summary>
     public EngineHost Host => _host ?? throw new InvalidOperationException("Engine host not started.");
@@ -57,6 +58,10 @@ public partial class App : Application
             return;
         }
 
+        // Listen right away: the dispatcher queues the callback until OnStartup has finished,
+        // so an early --cik still finds the host and window and exits cleanly.
+        _single.ListenForExit(() => Dispatcher.BeginInvoke(async () => await RequestExitAsync()));
+
         base.OnStartup(e);
 
         DispatcherUnhandledException += (_, args) =>
@@ -83,7 +88,6 @@ public partial class App : Application
         _host.Start();
 
         _window = new MainWindow(_host, this);
-        _single.ListenForExit(() => Dispatcher.BeginInvoke(async () => await RequestExitAsync()));
         _single.ListenForShow(() => Dispatcher.BeginInvoke(() => _window?.ShowAndActivate()));
         _window.InitializeTray();
         if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
@@ -107,6 +111,7 @@ public partial class App : Application
     /// <summary>Clean exit: releases fans to BIOS and restores lights, then shuts the app down.</summary>
     public async Task RequestExitAsync()
     {
+        if (Interlocked.Exchange(ref _exitRequested, 1) != 0) return; // single-flight
         Interlocked.Exchange(ref _exiting, 1);
         try
         {

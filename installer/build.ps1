@@ -1,4 +1,4 @@
-# Kelvin kurulum dosyasını üretir: test -> publish -> Inno Setup.
+﻿# Kelvin kurulum dosyasını üretir: test -> publish -> Inno Setup.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -14,6 +14,8 @@ dotnet test tests/Kelvin.Tests
 if ($LASTEXITCODE -ne 0) { throw 'Testler başarısız.' }
 
 Write-Host '2/3 Yayınlanıyor...'
+$publishDir = Join-Path $root 'src\Kelvin.App\bin\publish\win-x64'
+if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 dotnet publish src/Kelvin.App -p:PublishProfile=win-x64
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish başarısız.' }
 

@@ -19,3 +19,8 @@ Betik sırayla testleri çalıştırır, `win-x64` profiliyle yayınlar (self-co
 ## Kaldırma
 
 Kelvin kaldırılırken çalışan uygulama düzgünce kapatılır (fanlar BIOS'a bırakılır), başlangıç görevi silinir. PawnIO ve `%AppData%\Kelvin` (ayarlar) silinmez.
+
+## Notlar
+
+- Başlangıç görevi ve kurulum sonunda uygulamanın başlatılması, kurulumu yükseltilmiş olarak çalıştıran hesabın altında yapılır.
+- Yükseltme (üzerine kurulum) başlangıç görevini yeniden etkinleştirir.

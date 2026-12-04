@@ -1,4 +1,4 @@
-; Kelvin kurulum betiği (Inno Setup 6). Derleme: installer\build.ps1
+﻿; Kelvin kurulum betiği (Inno Setup 6). Derleme: installer\build.ps1
 #define AppName "Kelvin"
 #define AppVersion "1.0.0"
 #define PublishDir "..\src\Kelvin.App\bin\publish\win-x64"
@@ -30,7 +30,7 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "redist\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
@@ -48,21 +48,36 @@ Filename: "{app}\Kelvin.exe"; Parameters: "--baslangic-kapat"; Flags: runhidden 
 const
   PawnIoKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO';
 
-// Asks a running Kelvin to exit cleanly (fans back to BIOS) and waits up to 10 s. Never kills the process.
+// Waits up to 10 s for the Kelvin mutex to disappear.
+function WaitForKelvinExit: Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to 20 do
+  begin
+    if not CheckForMutexes('Global\Kelvin') then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Sleep(500);
+  end;
+  Result := not CheckForMutexes('Global\Kelvin');
+end;
+
+// Asks a running Kelvin to exit cleanly (fans back to BIOS). Never kills the process.
 procedure CloseRunningKelvin;
 var
   Exe: String;
-  ResultCode, I: Integer;
+  ResultCode: Integer;
 begin
   Exe := ExpandConstant('{app}\Kelvin.exe');
   if not FileExists(Exe) then Exit;
   if not CheckForMutexes('Global\Kelvin') then Exit;
   Exec(Exe, '--cik', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  for I := 1 to 20 do
-  begin
-    if not CheckForMutexes('Global\Kelvin') then Break;
-    Sleep(500);
-  end;
+  if WaitForKelvinExit then Exit;
+  MsgBox('Kelvin kapatılamadı. Lütfen tepsi menüsünden Çıkış''ı seçip Tamam''a basın.', mbInformation, MB_OK);
+  WaitForKelvinExit;
 end;
 
 function PawnIoInstalled: Boolean;
