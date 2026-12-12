@@ -128,7 +128,7 @@ public sealed class SettingsTests : IDisposable
             ["System Fan #2"] = ChannelRole.Empty,
         };
         s.FanModes[FanMode.Quiet].Case = new FanCurve([new CurvePoint(40, 30), new CurvePoint(80, 90)]);
-        s.ColorStops = [new(50, new Rgb(0, 255, 0)), new(80, new Rgb(255, 0, 0))];
+        s.ColorStops = [new(50, new Rgb(0, 255, 0)), new(60, new Rgb(0, 0, 255)), new(80, new Rgb(255, 0, 0))];
 
         store.Save(s);
         var text = File.ReadAllText(FilePath);
@@ -185,6 +185,30 @@ public sealed class SettingsTests : IDisposable
 
         Assert.Equal(ColorZones.DefaultStops, l.ColorStops);
         Assert.Equal(3, l.FanModes.Count);
+    }
+
+    [Fact]
+    public void Load_V2_RepairsInvalidColorStops()
+    {
+        var store = new SettingsStore(FilePath);
+        var s = AppSettings.CreateDefault();
+        s.ColorStops = [new(80, new Rgb(1, 1, 1)), new(70, new Rgb(2, 2, 2)), new(90, new Rgb(3, 3, 3))]; // not increasing
+        store.Save(s);
+
+        var l = store.Load();
+
+        Assert.Equal(ColorZones.DefaultStops, l.ColorStops);
+    }
+
+    [Fact]
+    public void Load_V2_RepairsNullColorStop()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, """{"SchemaVersion":2,"ColorStops":[null,null,null]}""");
+
+        var l = new SettingsStore(FilePath).Load();
+
+        Assert.Equal(ColorZones.DefaultStops, l.ColorStops);
     }
 
     [Fact]

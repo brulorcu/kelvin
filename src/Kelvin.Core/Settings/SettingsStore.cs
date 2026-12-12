@@ -90,7 +90,8 @@ public sealed class SettingsStore
         s.Light ??= new LightSettings();
         s.Light = s.Light with { Brightness = Math.Clamp(s.Light.Brightness, 0, 10) };
 
-        if (s.ColorStops is null || s.ColorStops.Count == 0)
+        // Invalid stops would leave the light stuck; the spec requires exactly 3 valid ones.
+        if (s.ColorStops is null || s.ColorStops.Any(stop => stop is null) || ColorZones.Validate(s.ColorStops) is not null)
             s.ColorStops = ColorZones.DefaultStops.ToList();
 
         return s;

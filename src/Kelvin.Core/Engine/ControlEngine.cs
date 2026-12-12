@@ -1,3 +1,4 @@
+using Kelvin.Core.Alerts;
 using Kelvin.Core.Fans;
 using Kelvin.Core.Hardware;
 using Kelvin.Core.Lighting;
@@ -18,13 +19,17 @@ namespace Kelvin.Core.Engine;
 /// </remarks>
 public sealed class ControlEngine
 {
-    private const double StaticRetrySeconds = 5;
+    /// <summary>A light send that failed is retried at most this often.</summary>
+    private const double LightRetrySeconds = 5;
+    /// <summary>The light follows its own, slower average, independent of the Tepki setting.</summary>
+    private const double LightTimeConstantSeconds = 20;
 
     private readonly ISensorSource _sensors;
     private readonly IFanController _fans;
     private readonly IRgbController _rgb;
     private readonly IPowerModeService _power;
     private readonly Func<AppSettings> _settings;
+    private readonly Func<DateTime> _clock;
 
     private readonly SafetyMonitor _safety = new();
     private readonly WiringMonitor _monitor = new();
@@ -37,6 +42,10 @@ public sealed class ControlEngine
     private readonly HashSet<string> _held = new();
     private readonly ExponentialAverage _cpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
     private readonly ExponentialAverage _gpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
+    private readonly ExponentialAverage _cpuLight = new(LightTimeConstantSeconds);
+    private readonly ExponentialAverage _gpuLight = new(LightTimeConstantSeconds);
+    private readonly TemperatureWarning _temperature = new();
+    private readonly AlertLog _alertLog = new();
 
     private ProbeRunner? _probe;
     private IReadOnlyDictionary<string, ProbeClass>? _lastProbe;
@@ -48,16 +57,32 @@ public sealed class ControlEngine
     /// <summary>KABLO text of a runtime check (1 or 3) that fired; shown until a probe or a valid manual assignment settles it.</summary>
     private string? _suspectMessage;
 
-    private double? _lastCpuAvg;
-    private Rgb? _lastSentColor;
-    private double _secondsSinceLightSend = double.PositiveInfinity;
+    /// <summary>The valid colour stops the zones were built from; null while the saved stops are invalid.</summary>
+    private ColorStop[]? _zoneStops;
+    private ColorZones? _zones;
+    private ZoneTracker? _tracker;
+    private int? _cpuZone;
+    private ColorFade _fade = new();
+    /// <summary>The zone colour the gauge shows or fades to; null until the first gauge send.</summary>
+    private Rgb? _gaugeTarget;
+    /// <summary>The colour of the last successful send; null when off or nothing was sent.</summary>
+    private Rgb? _lightColor;
+    private bool _lightPending;
+    private double _secondsSinceLightTry;
+
+    /// <summary>Copy of the alert log, replaced on every raise: published states never change under their reader.</summary>
+    private IReadOnlyList<AlertEvent> _alerts = [];
+    private bool _cableRaised;
+    private bool _temperatureRaised;
+    private bool _emergencyRaised;
+
     private bool _shutDown;
-    private bool _staticLightPending;
-    private double _secondsSinceStaticTry;
     private EngineState? _last;
 
-    public ControlEngine(ISensorSource sensors, IFanController fans, IRgbController rgb, IPowerModeService power, Func<AppSettings> settings)
+    public ControlEngine(ISensorSource sensors, IFanController fans, IRgbController rgb, IPowerModeService power, Func<AppSettings> settings,
+        Func<DateTime>? clock = null)
     {
+        _clock = clock ?? (() => DateTime.Now);
         _sensors = sensors;
         _fans = fans;
         _rgb = rgb;
@@ -70,7 +95,7 @@ public sealed class ControlEngine
     /// <summary>Raised after the engine changed the settings (saved wiring).</summary>
     public event Action? SettingsChanged;
 
-    /// <summary>Receives every wiring decision change; null in tests.</summary>
+    /// <summary>Receives every wiring decision change and every alert raise (once per raise); null in tests.</summary>
     public Action<string>? Log { get; set; }
 
     public EngineState Tick(double seconds)
@@ -109,10 +134,11 @@ public sealed class ControlEngine
         double? gpuRaw = Finite(snapshot.GpuTempC);
         double? cpuFan = cpuRaw is double c ? _cpuFan.Add(c, seconds) : null;
         double? gpuFan = gpuRaw is double g ? _gpuFan.Add(g, seconds) : null;
-        _lastCpuAvg = cpuFan;
 
-        // 3. Safety on raw values.
+        // 3. Safety and the temperature warning on raw values; the warning never changes fan speeds.
         var safety = _safety.Update(cpuRaw, gpuRaw, seconds);
+        bool hot = _temperature.Update(cpuRaw, gpuRaw, seconds);
+        string hotText = hot ? _temperature.Text(cpuRaw, gpuRaw) : "";
 
         // 4./5. Probe, or the runtime wiring check.
         if (_probe is not null) FeedProbe(snapshot.Fans, seconds, settings);
@@ -153,13 +179,24 @@ public sealed class ControlEngine
                 target ?? reading?.Percent ?? 0, managed));
         }
 
-        bool rgbOk = UpdateGauge(settings, cpuFan, seconds);
-        RetryStaticLight(seconds);
+        // 9. Light.
+        double? cpuLight = cpuRaw is double cl ? _cpuLight.Add(cl, seconds) : null;
+        double? gpuLight = gpuRaw is double gl ? _gpuLight.Add(gl, seconds) : null;
+        int? gpuZone = UpdateLight(settings, cpuLight, gpuLight, seconds);
 
-        // 9. State.
+        // 10. Alerts (each raised once, on its rising edge), then the state.
+        var wiring = WiringStateOf(proposal);
+        if (wiring.CableWarning && !_cableRaised) Raise(AlertKind.Cable, wiring.Message);
+        _cableRaised = wiring.CableWarning;
+        if (hot && !_temperatureRaised) Raise(AlertKind.Temperature, hotText);
+        _temperatureRaised = hot;
+        if (safety.Emergency && !_emergencyRaised) Raise(AlertKind.Emergency, "Acil durum: bütün fanlar %100");
+        _emergencyRaised = safety.Emergency;
+
         return new EngineState(
-            snapshot, cpuFan, gpuFan, safety, channels, WiringStateOf(proposal), _pumpStopped,
-            settings.FanMode, settings.PowerMode, rgbOk && RgbIsAvailable());
+            snapshot, cpuFan, gpuFan, safety, channels, wiring, _pumpStopped,
+            settings.FanMode, settings.PowerMode, !_lightPending && RgbIsAvailable(),
+            cpuLight, gpuLight, _cpuZone, gpuZone, _lightColor, hot, hotText, _alerts);
     }
 
     /// <summary>Best effort: every channel to 100; regulators reset so recovery ramps down smoothly. Never feeds the probe.</summary>
@@ -235,9 +272,11 @@ public sealed class ControlEngine
     private void WatchWiring(IReadOnlyList<FanReading> fans, IReadOnlyDictionary<string, ChannelRole> roles, double seconds)
     {
         var result = _monitor.Update(fans, roles, _commanded, seconds);
-        if (result.PumpStopped != _pumpStopped)
-            Log?.Invoke(result.PumpStopped ? "Pompa durdu: bütün fanlar %100." : "Pompa yeniden dönüyor.");
-        _pumpStopped = result.PumpStopped;
+        // Latched until a Pump-role header really spins: a role change resets the monitor's counters, not the stop.
+        bool stopped = result.PumpStopped || (_pumpStopped && !PumpSpins(fans, roles));
+        if (stopped && !_pumpStopped) Raise(AlertKind.PumpStopped, "Pompa durdu: bütün fanlar %100.");
+        else if (!stopped && _pumpStopped) Log?.Invoke("Pompa yeniden dönüyor.");
+        _pumpStopped = stopped;
 
         foreach (var id in result.Suspects)
         {
@@ -251,11 +290,15 @@ public sealed class ControlEngine
                 _suspectMessage = pumpHeader
                     ? "Pompa girişinde fan var gibi görünüyor."    // check 3
                     : $"{id} girişinde pompa var gibi görünüyor."; // check 1
-                Log?.Invoke($"KABLO: {_suspectMessage} {id} %100, yeniden ölçülecek.");
+                Log?.Invoke($"{id} %100, yeniden ölçülecek: {_suspectMessage}"); // the KABLO alert itself is raised once by the tick
             }
             _reprobeWanted = true;
         }
     }
+
+    private static bool PumpSpins(IReadOnlyList<FanReading> fans, IReadOnlyDictionary<string, ChannelRole> roles) =>
+        fans.Any(f => roles.GetValueOrDefault(f.ChannelId) == ChannelRole.Pump
+            && f.Rpm is double rpm && double.IsFinite(rpm) && rpm > 0);
 
     private bool ProbeDue()
     {
@@ -268,8 +311,7 @@ public sealed class ControlEngine
     {
         var old = _decision;
         _decision = decision;
-        _monitor.Reset(); // roles changed: per-channel counters belong to the old roles
-        _pumpStopped = false;
+        _monitor.Reset(); // roles changed: per-channel counters belong to the old roles (a stopped pump stays latched)
 
         bool changed = old is null || old.Status != decision.Status || old.Message != decision.Message
             || !SameRoles(old.Effective, decision.Effective);
@@ -277,6 +319,9 @@ public sealed class ControlEngine
             Log?.Invoke($"Kablo kararı: {decision.Status}; " +
                 string.Join(", ", decision.Effective.OrderBy(r => r.Key).Select(r => $"{r.Key}={r.Value}")) +
                 (decision.Message.Length > 0 ? $" — {decision.Message}" : ""));
+
+        if (decision.Status != old?.Status && decision.Status is WiringStatus.FirstRun or WiringStatus.ProbeFailed)
+            Raise(decision.Status == WiringStatus.FirstRun ? AlertKind.FirstRun : AlertKind.ProbeFailed, decision.Message);
     }
 
     /// <summary>The roles the engine runs with: the decision (or, before it, the saved/legacy roles),
@@ -491,19 +536,9 @@ public sealed class ControlEngine
         try { _power.TrySet(settings.PowerMode); }
         catch { /* power mode is best effort */ }
 
-        var light = settings.Light;
-        _staticLightPending = false;
-        if (light.Effect == LightEffect.TemperatureGauge)
-        {
-            _lastSentColor = null;
-            _secondsSinceLightSend = double.PositiveInfinity;
-            if (_lastCpuAvg is double cpu && GaugeColor(settings, cpu) is Rgb color)
-                SendGauge(color, light.Brightness);
-        }
-        else
-        {
-            TryApplyStaticLight();
-        }
+        _fade = new(); // a settings change shows the current colour at once
+        _lightPending = false;
+        ApplyLight(settings);
     }
 
     /// <summary>After sleep: fresh averages and regulators. The wiring is not re-probed (cables don't change in sleep).</summary>
@@ -512,7 +547,11 @@ public sealed class ControlEngine
         if (_shutDown) return;
         _cpuFan.Reset();
         _gpuFan.Reset();
-        _lastCpuAvg = null;
+        _cpuLight.Reset();
+        _gpuLight.Reset();
+        _tracker?.Reset();
+        _cpuZone = null;
+        _gaugeTarget = null; // the first tick after resume sends the zone colour directly
         _regulators.Clear();
         ApplySettings();
     }
@@ -525,67 +564,127 @@ public sealed class ControlEngine
         try { _rgb.RestoreBackup(); } catch { /* best effort on exit */ }
     }
 
-    // ---- Light (interim; Task 8 replaces it with the light EMA, zones and fade) ----
+    // ---- Light ----
 
-    /// <summary>Static/Breathing/Off are one-shot; when the send fails they are retried (at most every 5 s) until one succeeds.</summary>
-    private void TryApplyStaticLight()
+    /// <summary>
+    /// The gauge follows the zone of the light average (2 °C hysteresis, 10 s dwell); a zone change fades over 3 ticks.
+    /// Nothing is sent otherwise, except a retry after a failed send. Returns the GPU zone (no dwell).
+    /// </summary>
+    private int? UpdateLight(AppSettings settings, double? cpuLight, double? gpuLight, double seconds)
     {
-        var light = _settings().Light;
-        if (light.Effect == LightEffect.TemperatureGauge) { _staticLightPending = false; return; }
-        try
-        {
-            _rgb.Apply(light.Effect, light.Color, light.Brightness);
-            _staticLightPending = false;
-        }
-        catch
-        {
-            _staticLightPending = true; // lighting never affects fan control
-            _secondsSinceStaticTry = 0;
-        }
-    }
+        var zones = ZonesFor(settings);
+        if (zones is null) _fade = new(); // invalid stops: leave the light as it is
+        if (zones is not null && cpuLight is double cpu) _cpuZone = _tracker!.Update(cpu, seconds);
 
-    private void RetryStaticLight(double seconds)
-    {
-        if (!_staticLightPending) return;
-        _secondsSinceStaticTry += seconds;
-        if (_secondsSinceStaticTry >= StaticRetrySeconds) TryApplyStaticLight();
-    }
-
-    private bool UpdateGauge(AppSettings settings, double? cpuAvg, double seconds)
-    {
-        _secondsSinceLightSend += seconds;
         var light = settings.Light;
-        if (light.Effect != LightEffect.TemperatureGauge || cpuAvg is not double cpu) return true;
+        if (_lightPending && !_fade.Active)
+        {
+            _secondsSinceLightTry += seconds;
+            if (_secondsSinceLightTry >= LightRetrySeconds) ApplyLight(settings);
+        }
 
-        if (GaugeColor(settings, cpu) is not Rgb color) return true; // invalid color stops: leave the light as is
+        if (light.Effect == LightEffect.TemperatureGauge && zones is not null && _cpuZone is int zone)
+        {
+            var target = zones.ColorOf(zone);
+            if (_gaugeTarget is null)
+            {
+                _gaugeTarget = target; // the first colour goes out directly
+                TrySendLight(LightEffect.TemperatureGauge, target, light.Brightness);
+            }
+            else if (target != _gaugeTarget)
+            {
+                _fade.Start(_lightColor ?? _gaugeTarget.Value, target);
+                _gaugeTarget = target;
+            }
 
-        if (_lastSentColor == color) return true;
+            if (_fade.Next() is Rgb step) TrySendLight(LightEffect.TemperatureGauge, step, light.Brightness);
+        }
 
-        return SendGauge(color, light.Brightness);
+        return zones is not null && gpuLight is double gpu ? zones.ZoneOf(gpu) : null;
     }
 
-    private static Rgb? GaugeColor(AppSettings settings, double cpuAvg)
+    /// <summary>Sends the current light at once: the effect's colour, or the gauge's zone colour (no fade).</summary>
+    private void ApplyLight(AppSettings settings)
     {
-        // TODO Task 8: replaced by the light EMA, a ZoneTracker owned by the engine and ColorFade.
-        if (ColorZones.Validate(settings.ColorStops) is not null) return null;
-        var zones = new ColorZones(settings.ColorStops);
-        return zones.ColorOf(zones.ZoneOf(cpuAvg));
+        var light = settings.Light;
+        _secondsSinceLightTry = 0;
+        if (light.Effect != LightEffect.TemperatureGauge)
+        {
+            _gaugeTarget = null;
+            TrySendLight(light.Effect, light.Color, light.Brightness);
+            return;
+        }
+
+        if (ZonesFor(settings) is not { } zones) return; // invalid stops: leave the light as it is
+        if (_cpuZone is null && _cpuLight.Value is double cpu) _cpuZone = _tracker!.Update(cpu, 0);
+        if (_cpuZone is not int zone)
+        {
+            _gaugeTarget = null; // no reading yet: the first tick sends
+            return;
+        }
+        _gaugeTarget = zones.ColorOf(zone);
+        TrySendLight(LightEffect.TemperatureGauge, _gaugeTarget.Value, light.Brightness);
     }
 
-    private bool SendGauge(Rgb color, int brightness)
+    /// <summary>Lighting never affects fan control: a failed send is retried (at most every 5 s) until one succeeds.</summary>
+    private void TrySendLight(LightEffect effect, Rgb color, int brightness)
     {
         try
         {
-            _rgb.Apply(LightEffect.TemperatureGauge, color, brightness);
-            _lastSentColor = color;
-            _secondsSinceLightSend = 0;
-            return true;
+            _rgb.Apply(effect, color, brightness);
+            _lightColor = effect == LightEffect.Off ? null : color;
+            _lightPending = false;
         }
         catch
         {
-            return false;
+            _lightPending = true;
+            _secondsSinceLightTry = 0;
         }
     }
+
+    /// <summary>The zones of the saved stops, rebuilt (with a fresh tracker) when the stops change; null when they are invalid.</summary>
+    private ColorZones? ZonesFor(AppSettings settings)
+    {
+        var stops = settings.ColorStops;
+        if (stops is null || stops.Any(stop => stop is null) || ColorZones.Validate(stops) is not null)
+        {
+            _zoneStops = null;
+            _zones = null;
+            _tracker = null;
+            _cpuZone = null;
+            return null;
+        }
+
+        if (_zones is null || !_zoneStops!.SequenceEqual(stops))
+        {
+            _zoneStops = stops.ToArray();
+            _zones = new ColorZones(_zoneStops);
+            _tracker = new ZoneTracker(_zones);
+            _cpuZone = null;
+        }
+        return _zones;
+    }
+
+    // ---- Alerts ----
+
+    /// <summary>Adds the raise to the in-memory log and writes it to <see cref="Log"/>, once.</summary>
+    private void Raise(AlertKind kind, string text)
+    {
+        _alertLog.Add(new AlertEvent(_clock(), kind, text));
+        _alerts = _alertLog.Items.ToArray();
+        Log?.Invoke($"UYARI {LabelOf(kind)}: {text}");
+    }
+
+    private static string LabelOf(AlertKind kind) => kind switch
+    {
+        AlertKind.Cable => "KABLO",
+        AlertKind.PumpStopped => "POMPA DURDU",
+        AlertKind.Temperature => "SICAKLIK",
+        AlertKind.Emergency => "ACİL DURUM",
+        AlertKind.FirstRun => "İLK TANIMA",
+        AlertKind.ProbeFailed => "ÖLÇÜM",
+        _ => kind.ToString(),
+    };
 
     // ---- Helpers ----
 
@@ -622,5 +721,6 @@ public sealed class ControlEngine
         null, null, new SafetyState(false, false, false), [],
         new WiringState(_probe is not null || _decision is null, _decision?.Status ?? WiringStatus.Match, false, false, "",
             new Dictionary<string, ChannelRole>(), new Dictionary<string, ProbeClass>()),
-        false, FanMode.Balanced, PowerMode.Balanced, false);
+        false, FanMode.Balanced, PowerMode.Balanced, false,
+        null, null, null, null, _lightColor, false, "", _alerts);
 }

@@ -1,4 +1,6 @@
+using Kelvin.Core.Alerts;
 using Kelvin.Core.Hardware;
+using Kelvin.Core.Lighting;
 using Kelvin.Core.Safety;
 using Kelvin.Core.Settings;
 using Kelvin.Core.Wiring;
@@ -18,6 +20,13 @@ public sealed record WiringState(bool Probing, WiringStatus Status, bool CableWa
 
 /// <param name="CpuFanC">The smoothed CPU temperature the fans follow.</param>
 /// <param name="GpuFanC">The smoothed GPU temperature the fans follow.</param>
+/// <param name="CpuLightC">The slower (20 s) CPU average the light follows.</param>
+/// <param name="GpuLightC">The slower (20 s) GPU average; it never drives the light.</param>
+/// <param name="CpuZone">The light's colour zone (2 °C hysteresis, 10 s dwell); null while the colour stops are invalid.</param>
+/// <param name="GpuZone">The zone of <paramref name="GpuLightC"/>, without dwell; null while the colour stops are invalid.</param>
+/// <param name="LightColor">The colour on the LEDs now: the gauge (or its fade step) or the static colour; null when off or not sent yet.</param>
+/// <param name="TemperatureText">The SICAKLIK text while <paramref name="TemperatureWarning"/> is on, otherwise empty.</param>
+/// <param name="Alerts">A snapshot of the recent alerts, newest first.</param>
 public sealed record EngineState(
     SensorSnapshot Sensors,
     double? CpuFanC,
@@ -28,4 +37,12 @@ public sealed record EngineState(
     bool PumpStopped,
     FanMode FanMode,
     PowerMode PowerMode,
-    bool RgbAvailable);
+    bool RgbAvailable,
+    double? CpuLightC,
+    double? GpuLightC,
+    int? CpuZone,
+    int? GpuZone,
+    Rgb? LightColor,
+    bool TemperatureWarning,
+    string TemperatureText,
+    IReadOnlyList<AlertEvent> Alerts);

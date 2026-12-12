@@ -67,12 +67,15 @@ internal sealed class FakeRgb : IRgbController
     public int ApplyCount { get; private set; }
     public int RestoreCount { get; private set; }
     public (LightEffect Effect, Rgb Color, int Brightness)? LastApplied { get; private set; }
+    /// <summary>Every successful Apply in order.</summary>
+    public List<(LightEffect Effect, Rgb Color, int Brightness)> Applied { get; } = new();
 
     public void Apply(LightEffect effect, Rgb color, int brightness)
     {
         ApplyCount++;
         if (Throw) throw new InvalidOperationException("hid failed");
         LastApplied = (effect, color, brightness);
+        Applied.Add((effect, color, brightness));
     }
 
     public void RestoreBackup() => RestoreCount++;
