@@ -292,11 +292,15 @@ public class ControlEngineTests
 
         Assert.Equal(100, _fans.Last[Case1]);
         Assert.True(state.Wiring.Probing);
+        Assert.True(state.Wiring.CableWarning); // KABLO at once, not only after the re-probe
+        Assert.Equal("System Fan #1 girişinde pompa var gibi görünüyor.", state.Wiring.Message);
+        Assert.False(state.Wiring.CanConfirm);
 
         _sensors.RpmFor = correct; // it was a glitch: the re-probe matches again
         state = Run(engine, SafetyLimits.ProbeSeconds);
         Assert.False(state.Wiring.Probing);
         Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+        Assert.False(state.Wiring.CableWarning);
 
         Run(engine, 3);
         _sensors.RpmFor = (id, p) => id == Case2 ? 3850 : correct(id, p);
@@ -306,6 +310,7 @@ public class ControlEngineTests
             state = engine.Tick(1);
             Assert.False(state.Wiring.Probing, $"re-probed {sinceReprobe} s after the last one");
             Assert.Equal(100, _fans.Last[Case2]);
+            Assert.True(state.Wiring.CableWarning);
         }
 
         state = engine.Tick(1);
@@ -339,6 +344,84 @@ public class ControlEngineTests
             Assert.True(state.Wiring.CableWarning);
             Assert.Equal(100, _fans.Last[Pump]);
         }
+    }
+
+    [Fact]
+    public void Engine_FanOnPumpHeader_RaisesCableWarningAtOnceAndReprobes()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 40);
+
+        var correct = _sensors.RpmFor!;
+        _sensors.RpmFor = (id, p) => id == Pump ? RadiatorRpm(p) : correct(id, p); // fans on the pump header
+
+        EngineState state;
+        for (int second = 1; second < SafetyLimits.PumpFanSuspectSeconds; second++)
+        {
+            state = engine.Tick(1);
+            Assert.False(state.Wiring.CableWarning, $"warned after {second} s");
+        }
+
+        state = engine.Tick(1);
+        Assert.True(state.Wiring.CableWarning);
+        Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
+        Assert.Equal("Pompa girişinde fan var gibi görünüyor.", state.Wiring.Message);
+        Assert.True(state.Wiring.Probing);
+        Assert.Equal(100, _fans.Last[Pump]);
+
+        state = Run(engine, SafetyLimits.ProbeSeconds); // the re-probe finds no pump anywhere
+        Assert.False(state.Wiring.Probing);
+        Assert.Equal(WiringStatus.PumpMissing, state.Wiring.Status);
+        Assert.True(state.Wiring.CableWarning);
+    }
+
+    [Fact]
+    public void Engine_ManualPumpOnFanHeader_HeldAtPumpMinAndWarningStays()
+    {
+        LegacySaved();
+        TodaysWiring();
+        var engine = Engine();
+        Assert.Equal(WiringStatus.Mismatch, Run(engine, ProbeTicks).Wiring.Status);
+
+        Assert.True(engine.TrySetRole(Pump, ChannelRole.Pump)); // allowed: the probe saw fans there
+        int from = _fans.Calls.Count;
+
+        for (int i = 0; i < 60; i++)
+        {
+            var state = engine.Tick(1);
+            Assert.True(state.Wiring.CableWarning);
+            Assert.False(state.Wiring.Probing, $"re-probed at {i} s");
+            Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Pump]);
+        }
+        var pumpHeader = _fans.Calls.Skip(from).Where(c => c.Id == Pump).ToList();
+        Assert.Equal(60, pumpHeader.Count);
+        Assert.All(pumpHeader, c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"manual pump at {c.Percent}"));
+        Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin));
+    }
+
+    [Fact]
+    public void Engine_ReprobeWithPumpRpmDropout_KeepsPumpProtected()
+    {
+        LegacySaved();
+        TodaysWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 40);
+
+        var todays = _sensors.RpmFor!;
+        _sensors.RpmFor = (id, p) => id == Case1 ? 3850 : todays(id, p);
+        Assert.True(engine.Tick(1).Wiring.Probing); // a runtime suspect starts a re-probe
+
+        _sensors.RpmFor = (id, p) => id == Cpu ? null : todays(id, p); // the pump's tachometer drops out
+        var state = Run(engine, SafetyLimits.ProbeSeconds);
+        Assert.False(state.Wiring.Probing);
+        Assert.Equal(ProbeClass.PumpLike, state.Wiring.Probe[Cpu]);
+        Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Cpu]);
+        Assert.True(state.Wiring.CableWarning);
+
+        Run(engine, 60);
+        Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"pump at {c.Percent}"));
     }
 
     // 7 (Review Focus 4)

@@ -12,8 +12,9 @@ namespace Kelvin.Core.Engine;
 /// Single-threaded: callers serialize all calls.
 /// </summary>
 /// <remarks>
-/// Pump protection: a channel whose effective role is Pump, or that the last probe classified PumpLike,
-/// never gets less than <see cref="SafetyLimits.PumpMin"/>. Everything else falls back to 100%.
+/// Pump protection: a channel whose effective role is Pump (including a manual Pump choice), or that the
+/// last probe classified PumpLike, never gets less than <see cref="SafetyLimits.PumpMin"/>. A header once seen
+/// PumpLike stays PumpLike when a later probe cannot read it. Everything else falls back to 100%.
 /// </remarks>
 public sealed class ControlEngine
 {
@@ -34,6 +35,8 @@ public sealed class ControlEngine
     private readonly HashSet<string> _spunUpEmpty = new();
     /// <summary>Runtime suspects held at 100% until the next probe completes.</summary>
     private readonly HashSet<string> _held = new();
+    /// <summary>Headers the user set to Pump by hand: they run as Pump (≥80%) even when the decision proposes otherwise.</summary>
+    private readonly HashSet<string> _manualPumps = new();
     private readonly ExponentialAverage _cpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
     private readonly ExponentialAverage _gpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
 
@@ -44,6 +47,8 @@ public sealed class ControlEngine
     private double _secondsSinceProbeStart;
     private double _secondsSinceProbeEnd;
     private bool _pumpStopped;
+    /// <summary>KABLO text of a runtime check (1 or 3) that fired; shown until a probe or a valid manual assignment settles it.</summary>
+    private string? _suspectMessage;
 
     private double? _lastCpuAvg;
     private Rgb? _lastSentColor;
@@ -205,11 +210,27 @@ public sealed class ControlEngine
 
         _probe = null;
         _secondsSinceProbeEnd = 0;
-        _lastProbe = probe.Result();
+        var raw = probe.Result();
+        _lastProbe = KeepKnownPumps(_lastProbe, raw);
         _held.Clear();
         _spunUpEmpty.Clear();
         _reprobeWanted = false;
-        SetDecision(WiringPlanner.Decide(_lastProbe, settings.ChannelAssignments));
+        _suspectMessage = null;
+        // A probe that read nothing at all still fails (all fans 100%); otherwise known pumps count as seen.
+        var basis = raw.Values.All(c => c == ProbeClass.Unknown) ? raw : _lastProbe;
+        SetDecision(WiringPlanner.Decide(basis, settings.ChannelAssignments));
+    }
+
+    /// <summary>A header that was PumpLike and now reads nothing stays PumpLike: an RPM dropout must not unprotect the pump.</summary>
+    private static IReadOnlyDictionary<string, ProbeClass> KeepKnownPumps(
+        IReadOnlyDictionary<string, ProbeClass>? previous, IReadOnlyDictionary<string, ProbeClass> raw)
+    {
+        var merged = raw.ToDictionary(p => p.Key, p => p.Value);
+        if (previous is null) return merged;
+        foreach (var (id, cls) in previous)
+            if (cls == ProbeClass.PumpLike && merged.TryGetValue(id, out var now) && now == ProbeClass.Unknown)
+                merged[id] = ProbeClass.PumpLike;
+        return merged;
     }
 
     private void WatchWiring(IReadOnlyList<FanReading> fans, IReadOnlyDictionary<string, ChannelRole> roles, double seconds)
@@ -223,9 +244,16 @@ public sealed class ControlEngine
         {
             // A Pump header that reads like a fan, where the last probe already saw a fan: the decision
             // already carries the warning, and re-probing would only repeat the same answer every 30 s.
-            if (roles.GetValueOrDefault(id) == ChannelRole.Pump && ProbeOf(id) == ProbeClass.Fan) continue;
+            bool pumpHeader = roles.GetValueOrDefault(id) == ChannelRole.Pump;
+            if (pumpHeader && ProbeOf(id) == ProbeClass.Fan) continue;
 
-            if (_held.Add(id)) Log?.Invoke($"{id} girişi kabloyla uyuşmuyor: %100 ve yeniden ölçüm.");
+            if (_held.Add(id))
+            {
+                _suspectMessage = pumpHeader
+                    ? "Pompa girişinde fan var gibi görünüyor."    // check 3
+                    : $"{id} girişinde pompa var gibi görünüyor."; // check 1
+                Log?.Invoke($"KABLO: {_suspectMessage} {id} %100, yeniden ölçülecek.");
+            }
             _reprobeWanted = true;
         }
     }
@@ -268,6 +296,7 @@ public sealed class ControlEngine
                 ? WiringPlanner.DefaultAssignment(new Dictionary<string, ProbeClass> { [id] = probe })[id]
                 : ChannelRoles.LegacyRoleOf(id);
         }
+        foreach (var id in _manualPumps) roles[id] = ChannelRole.Pump;
         return roles;
     }
 
@@ -277,6 +306,10 @@ public sealed class ControlEngine
     private WiringState WiringStateOf(IReadOnlyDictionary<string, ChannelRole> roles)
     {
         bool probing = _probe is not null || _decision is null;
+        if (_suspectMessage is not null)
+            return new WiringState(probing, WiringStatus.Mismatch, true, false, _suspectMessage, roles,
+                _lastProbe ?? new Dictionary<string, ProbeClass>());
+
         var status = _decision?.Status ?? WiringStatus.Match;
         return new WiringState(
             probing,
@@ -291,7 +324,7 @@ public sealed class ControlEngine
     /// <summary>"Doğru, kaydet": saves the roles the engine runs with and clears the warning.</summary>
     public void ConfirmWiring()
     {
-        if (_shutDown || _probe is not null || _decision is not { CanConfirm: true }) return;
+        if (_shutDown || _probe is not null || _suspectMessage is not null || _decision is not { CanConfirm: true }) return;
 
         var settings = _settings();
         var roles = EffectiveRoles(ChannelIds(), settings);
@@ -300,7 +333,8 @@ public sealed class ControlEngine
         SettingsChanged?.Invoke();
     }
 
-    /// <summary>"Elle düzelt": saves one header's role if the last probe allows it, and re-decides against that probe.</summary>
+    /// <summary>"Elle düzelt": saves one header's role if the last probe allows it, and re-decides against that probe.
+    /// A header set to Pump runs as Pump (≥80%) whatever the decision proposes; the warning stays as the decision says.</summary>
     public bool TrySetRole(string channelId, ChannelRole role)
     {
         if (_shutDown || !Enum.IsDefined(role)) return false;
@@ -314,9 +348,12 @@ public sealed class ControlEngine
             : EffectiveRoles(ids, settings);
         saved[channelId] = role;
         settings.ChannelAssignments = saved;
+        if (role == ChannelRole.Pump) _manualPumps.Add(channelId);
+        else _manualPumps.Remove(channelId);
 
         if (_lastProbe is not null) SetDecision(WiringPlanner.Decide(_lastProbe, saved));
         else _monitor.Reset();
+        if (_decision?.Status == WiringStatus.Match) _suspectMessage = null;
         Log?.Invoke($"{channelId} rolü elle {role} yapıldı.");
         SettingsChanged?.Invoke();
         return true;
