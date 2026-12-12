@@ -115,7 +115,6 @@ public class ControlEngineTests
         var state = Run(engine, ProbeTicks - 1);
         Assert.Equal(100, _fans.Last[Pump]); // the probe ran it at full speed
 
-        int from = _fans.Calls.Count;
         state = engine.Tick(1); // the probe completes and its decision applies
         Assert.True(state.Wiring.CableWarning);
         Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
@@ -128,8 +127,20 @@ public class ControlEngineTests
 
         Assert.True(state.Wiring.CableWarning);
         Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"CPU Fan at {c.Percent}"));
+        // R8: "Pump Fan" is still saved as Pump, so it keeps the pump floor until "Doğru, kaydet".
+        Assert.Equal(ChannelRole.Pump, Channel(state, Pump).Role);
+        Assert.All(_fans.Calls.Where(c => c.Id == Pump), c => Assert.Equal(100, c.Percent));
+
+        // After confirming, the radiator fans on "Pump Fan" leave the floor and fall at 2 %/s to their curve.
+        engine.ConfirmWiring();
+        int from = _fans.Calls.Count;
+        state = Run(engine, 60);
+        Assert.False(state.Wiring.CableWarning);
+        Assert.Equal(ChannelRole.Radiator, Channel(state, Pump).Role);
+        Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"CPU Fan at {c.Percent}"));
 
         var pumpHeader = _fans.Calls.Skip(from).Where(c => c.Id == Pump).Select(c => c.Percent).ToList();
+        Assert.Equal(98, pumpHeader[0], 3);
         double previous = 100;
         foreach (var percent in pumpHeader)
         {
@@ -393,12 +404,39 @@ public class ControlEngineTests
             var state = engine.Tick(1);
             Assert.True(state.Wiring.CableWarning);
             Assert.False(state.Wiring.Probing, $"re-probed at {i} s");
-            Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Pump]);
+            Assert.Equal(ChannelRole.Pump, Channel(state, Pump).Role);
         }
         var pumpHeader = _fans.Calls.Skip(from).Where(c => c.Id == Pump).ToList();
         Assert.Equal(60, pumpHeader.Count);
         Assert.All(pumpHeader, c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"manual pump at {c.Percent}"));
         Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin));
+    }
+
+    [Fact]
+    public void Engine_Restart_SavedPumpOnFanHeader_StaysAtPumpMin()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var first = Engine();
+        Run(first, ProbeTicks);
+        Assert.True(first.TrySetRole(Cpu, ChannelRole.Pump)); // the probe saw fans there: allowed, saved
+        first.Shutdown();
+
+        // Kelvin starts again with that saved assignment; "Pump Fan" probes PumpLike, "CPU Fan" probes Fan.
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks);
+        Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
+        int from = _fans.Calls.Count;
+
+        for (int i = 0; i < 60; i++)
+        {
+            state = engine.Tick(1);
+            Assert.True(state.Wiring.CableWarning);
+            Assert.Equal(ChannelRole.Pump, Channel(state, Cpu).Role);
+        }
+        var saved = _fans.Calls.Skip(from).Where(c => c.Id == Cpu).ToList();
+        Assert.Equal(60, saved.Count);
+        Assert.All(saved, c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"saved pump at {c.Percent}"));
     }
 
     [Fact]

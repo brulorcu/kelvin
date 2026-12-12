@@ -11,7 +11,8 @@ public sealed record ChannelState(string Id, string DisplayName, ChannelRole Rol
 
 /// <param name="Probing">True while a probe runs, and while the first probe is still pending.</param>
 /// <param name="CableWarning">The amber KABLO strip: Mismatch or PumpMissing.</param>
-/// <param name="Effective">The header-to-role assignment the engine runs with now.</param>
+/// <param name="Effective">The decision's assignment, which "Doğru, kaydet" saves. A header saved as Pump still runs as Pump
+/// until another role is saved (see <see cref="ChannelState.Role"/>).</param>
 public sealed record WiringState(bool Probing, WiringStatus Status, bool CableWarning, bool CanConfirm, string Message,
     IReadOnlyDictionary<string, ChannelRole> Effective, IReadOnlyDictionary<string, ProbeClass> Probe);
 

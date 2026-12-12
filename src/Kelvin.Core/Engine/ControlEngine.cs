@@ -12,7 +12,7 @@ namespace Kelvin.Core.Engine;
 /// Single-threaded: callers serialize all calls.
 /// </summary>
 /// <remarks>
-/// Pump protection: a channel whose effective role is Pump (including a manual Pump choice), or that the
+/// Pump protection: a channel whose effective role is Pump, whose saved role is Pump, or that the
 /// last probe classified PumpLike, never gets less than <see cref="SafetyLimits.PumpMin"/>. A header once seen
 /// PumpLike stays PumpLike when a later probe cannot read it. Everything else falls back to 100%.
 /// </remarks>
@@ -35,8 +35,6 @@ public sealed class ControlEngine
     private readonly HashSet<string> _spunUpEmpty = new();
     /// <summary>Runtime suspects held at 100% until the next probe completes.</summary>
     private readonly HashSet<string> _held = new();
-    /// <summary>Headers the user set to Pump by hand: they run as Pump (≥80%) even when the decision proposes otherwise.</summary>
-    private readonly HashSet<string> _manualPumps = new();
     private readonly ExponentialAverage _cpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
     private readonly ExponentialAverage _gpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
 
@@ -118,12 +116,13 @@ public sealed class ControlEngine
 
         // 4./5. Probe, or the runtime wiring check.
         if (_probe is not null) FeedProbe(snapshot.Fans, seconds, settings);
-        else WatchWiring(snapshot.Fans, EffectiveRoles(ids, settings), seconds);
+        else WatchWiring(snapshot.Fans, RunRoles(EffectiveRoles(ids, settings), settings), seconds);
         if (_probe is null && ProbeDue()) StartProbe(ids);
 
         // 6.–8. Targets by effective role, then set the fans.
         bool probing = _probe is not null;
-        var roles = EffectiveRoles(ids, settings);
+        var proposal = EffectiveRoles(ids, settings);
+        var roles = RunRoles(proposal, settings);
         bool fullSpeed = safety.Emergency || safety.CpuLost || _pumpStopped
             || _decision?.Status == WiringStatus.ProbeFailed;
         bool pumpMissing = _decision?.Status == WiringStatus.PumpMissing;
@@ -159,7 +158,7 @@ public sealed class ControlEngine
 
         // 9. State.
         return new EngineState(
-            snapshot, cpuFan, gpuFan, safety, channels, WiringStateOf(roles), _pumpStopped,
+            snapshot, cpuFan, gpuFan, safety, channels, WiringStateOf(proposal), _pumpStopped,
             settings.FanMode, settings.PowerMode, rgbOk && RgbIsAvailable());
     }
 
@@ -296,7 +295,17 @@ public sealed class ControlEngine
                 ? WiringPlanner.DefaultAssignment(new Dictionary<string, ProbeClass> { [id] = probe })[id]
                 : ChannelRoles.LegacyRoleOf(id);
         }
-        foreach (var id in _manualPumps) roles[id] = ChannelRole.Pump;
+        return roles;
+    }
+
+    /// <summary>The roles the fans run with: <paramref name="effective"/>, with every header saved as Pump kept as Pump
+    /// until the user saves a different role (R8), so a saved pump never drops to a fan curve.</summary>
+    private static Dictionary<string, ChannelRole> RunRoles(Dictionary<string, ChannelRole> effective, AppSettings settings)
+    {
+        if (settings.ChannelAssignments is not { } saved) return effective;
+        var roles = new Dictionary<string, ChannelRole>(effective);
+        foreach (var (id, role) in saved)
+            if (role == ChannelRole.Pump) roles[id] = ChannelRole.Pump;
         return roles;
     }
 
@@ -321,7 +330,7 @@ public sealed class ControlEngine
             _lastProbe ?? new Dictionary<string, ProbeClass>());
     }
 
-    /// <summary>"Doğru, kaydet": saves the roles the engine runs with and clears the warning.</summary>
+    /// <summary>"Doğru, kaydet": saves the decision's roles and clears the warning.</summary>
     public void ConfirmWiring()
     {
         if (_shutDown || _probe is not null || _suspectMessage is not null || _decision is not { CanConfirm: true }) return;
@@ -334,7 +343,7 @@ public sealed class ControlEngine
     }
 
     /// <summary>"Elle düzelt": saves one header's role if the last probe allows it, and re-decides against that probe.
-    /// A header set to Pump runs as Pump (≥80%) whatever the decision proposes; the warning stays as the decision says.</summary>
+    /// A header saved as Pump runs as Pump (≥80%) whatever the decision proposes; the warning stays as the decision says.</summary>
     public bool TrySetRole(string channelId, ChannelRole role)
     {
         if (_shutDown || !Enum.IsDefined(role)) return false;
@@ -348,8 +357,6 @@ public sealed class ControlEngine
             : EffectiveRoles(ids, settings);
         saved[channelId] = role;
         settings.ChannelAssignments = saved;
-        if (role == ChannelRole.Pump) _manualPumps.Add(channelId);
-        else _manualPumps.Remove(channelId);
 
         if (_lastProbe is not null) SetDecision(WiringPlanner.Decide(_lastProbe, saved));
         else _monitor.Reset();
