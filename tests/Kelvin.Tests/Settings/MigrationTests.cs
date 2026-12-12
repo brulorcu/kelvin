@@ -104,4 +104,49 @@ public sealed class MigrationTests : IDisposable
         // Built-in curves are missing from this file: defaults fill in.
         Assert.Equal(5, s.FanModes[FanMode.Balanced].Radiator.Points.Count);
     }
+
+    [Fact]
+    public void Migrate_CustomBuiltInCurves_AreReadFromTheFile()
+    {
+        const string json = """
+        {
+          "Profiles": [
+            { "Name": "Sessiz", "IsBuiltIn": true, "PumpPercent": 100, "PowerMode": "Efficiency",
+              "Curves": {
+                "CPU Fan": { "Points": [ { "TempC": 41, "Percent": 33 }, { "TempC": 77, "Percent": 66 } ] },
+                "System Fan #1": { "Points": [ { "TempC": 42, "Percent": 34 }, { "TempC": 78, "Percent": 67 }, { "TempC": 90, "Percent": 100 } ] }
+              } }
+          ],
+          "ActiveProfile": "Sessiz"
+        }
+        """;
+
+        var s = SettingsMigration.FromV1(json);
+
+        Assert.Equal(new[] { (41.0, 33.0), (77.0, 66.0) },
+            s.FanModes[FanMode.Quiet].Radiator.Points.Select(p => (p.TempC, p.Percent)));
+        Assert.Equal(new[] { (42.0, 34.0), (78.0, 67.0), (90.0, 100.0) },
+            s.FanModes[FanMode.Quiet].Case.Points.Select(p => (p.TempC, p.Percent)));
+    }
+
+    [Fact]
+    public void Migrate_MalformedCurves_FallBackToDefaults()
+    {
+        const string json = """
+        {
+          "Profiles": [
+            { "Name": "Sessiz", "Curves": {
+                "CPU Fan": { "Points": [ { "TempC": 41, "Percent": 33 }, { "TempC": 77 } ] },
+                "System Fan #1": { "Points": [] } } }
+          ],
+          "ActiveProfile": "Sessiz"
+        }
+        """;
+
+        var s = SettingsMigration.FromV1(json);
+        var d = BuiltInFanModes.Default(FanMode.Quiet);
+
+        Assert.Equal(d.Radiator.Points, s.FanModes[FanMode.Quiet].Radiator.Points);
+        Assert.Equal(d.Case.Points, s.FanModes[FanMode.Quiet].Case.Points);
+    }
 }
