@@ -6,26 +6,21 @@ public enum CaseFanSource { MaxCpuGpu, CpuOnly }
 
 public sealed class AppSettings
 {
-    public List<Profile> Profiles { get; set; } = new();
-    public string ActiveProfile { get; set; } = BuiltInProfiles.Balanced;
-    public List<ColorStop> ColorStops { get; set; } = new();
-    public Dictionary<string, string> ChannelNames { get; set; } = new();
+    public int SchemaVersion { get; set; } = 2;
+    public FanMode FanMode { get; set; } = FanMode.Balanced;
+    public PowerMode PowerMode { get; set; } = PowerMode.Balanced;
+    public Dictionary<FanMode, FanModeCurves> FanModes { get; set; } = BuiltInFanModes.CreateAll();
+    public int PumpPercent { get; set; } = 100;
+    public LightSettings Light { get; set; } = new();
+    public List<ColorStop> ColorStops { get; set; } = TemperatureColorScale.Default.ToList();
+
+    /// <summary>Saved header-to-role wiring; null means nothing has been saved yet.</summary>
+    public Dictionary<string, ChannelRole>? ChannelAssignments { get; set; }
+
     public CaseFanSource CaseFanSource { get; set; } = CaseFanSource.MaxCpuGpu;
-    public bool StartWithWindows { get; set; } = true;
+    public ResponseSpeed Response { get; set; } = ResponseSpeed.Normal;
+    public bool StartWithWindows { get; set; }
     public bool MinimizeToTray { get; set; } = true;
 
-    public static AppSettings CreateDefault() => new()
-    {
-        Profiles = BuiltInProfiles.Create().ToList(),
-        ActiveProfile = BuiltInProfiles.Balanced,
-        ColorStops = TemperatureColorScale.Default.ToList(),
-        ChannelNames = DefaultChannelNames(),
-    };
-
-    internal static Dictionary<string, string> DefaultChannelNames() => new()
-    {
-        ["CPU Fan"] = "Radyatör Fanları",
-        ["Pump Fan"] = "Pompa",
-        ["System Fan #1"] = "Kasa Fanları",
-    };
+    public static AppSettings CreateDefault() => new();
 }

@@ -15,9 +15,9 @@ public sealed class TemperatureColorScale
 
     public static IReadOnlyList<ColorStop> Default { get; } =
     [
-        new(55, new Rgb(0, 0, 255)),
-        new(70, new Rgb(255, 180, 0)),
-        new(85, new Rgb(255, 0, 0)),
+        new(65, new Rgb(0x3B, 0x82, 0xF6)),
+        new(75, new Rgb(0xFA, 0xCC, 0x15)),
+        new(85, new Rgb(0xEF, 0x44, 0x44)),
     ];
 
     /// <summary>Sıcaklığa karşılık gelen renk; duraklar arası HSV'de doğrusal (ton sarmalanmaz), uçlarda sabit.</summary>

@@ -4,16 +4,22 @@ namespace Kelvin.Tests.Lighting;
 
 public class ColorScaleTests
 {
-    private static TemperatureColorScale Default() => new(TemperatureColorScale.Default);
+    // The algorithm tests below use fixed 1.0 stops so they stay independent of the shipped defaults.
+    private static TemperatureColorScale Default() => new(
+    [
+        new(55, new Rgb(0, 0, 255)),
+        new(70, new Rgb(255, 180, 0)),
+        new(85, new Rgb(255, 0, 0)),
+    ]);
 
     [Fact]
     public void Default_HasExpectedStops()
     {
         var d = TemperatureColorScale.Default;
         Assert.Equal(3, d.Count);
-        Assert.Equal(new ColorStop(55, new Rgb(0, 0, 255)), d[0]);
-        Assert.Equal(new ColorStop(70, new Rgb(255, 180, 0)), d[1]);
-        Assert.Equal(new ColorStop(85, new Rgb(255, 0, 0)), d[2]);
+        Assert.Equal(new ColorStop(65, new Rgb(0x3B, 0x82, 0xF6)), d[0]);
+        Assert.Equal(new ColorStop(75, new Rgb(0xFA, 0xCC, 0x15)), d[1]);
+        Assert.Equal(new ColorStop(85, new Rgb(0xEF, 0x44, 0x44)), d[2]);
     }
 
     [Fact]

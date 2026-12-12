@@ -14,8 +14,6 @@ public sealed class ControlEngine
 {
     private const int AverageWindow = 5;
     private const double StaticRetrySeconds = 5;
-    private const string RadiatorChannel = "CPU Fan";
-    private const string CaseTemplateChannel = "System Fan #1";
 
     private readonly ISensorSource _sensors;
     private readonly IFanController _fans;
@@ -25,6 +23,7 @@ public sealed class ControlEngine
 
     private readonly SafetyMonitor _safety = new();
     private readonly Dictionary<string, ChannelRegulator> _regulators = new();
+    private readonly HashSet<string> _managedCaseChannels = ["System Fan #1"];
     private RollingAverage _cpuAverage = new(AverageWindow);
     private RollingAverage _gpuAverage = new(AverageWindow);
 
@@ -46,9 +45,6 @@ public sealed class ControlEngine
     }
 
     public event Action<EngineState>? Updated;
-
-    /// <summary>Raised when the engine changed the settings (e.g. added a curve for a newly spinning fan).</summary>
-    public event Action? SettingsChanged;
 
     public EngineState Tick(double seconds)
     {
@@ -73,7 +69,6 @@ public sealed class ControlEngine
     {
 
         var settings = _settings();
-        var profile = ActiveProfileOf(settings);
         var snapshot = ReadSensors();
 
         // Same "missing" definition for averages and safety: any non-finite value is missing.
@@ -90,32 +85,32 @@ public sealed class ControlEngine
         foreach (var id in ChannelIds())
         {
             var reading = snapshot.Fans.FirstOrDefault(f => f.ChannelId == id);
-            var role = ChannelRoles.RoleOf(id);
+            var role = ChannelRoles.LegacyRoleOf(id);
             double? target = null;
-            bool managed = IsManaged(id, role, reading, profile, settings);
+            bool managed = IsManaged(id, role, reading);
 
             if (managed)
             {
-                target = Target(id, role, reading, profile, settings, cpuAvg, gpuAvg, safety, fullSpeed, seconds);
+                target = Target(id, role, reading, settings, cpuAvg, gpuAvg, safety, fullSpeed, seconds);
                 try { _fans.Set(id, target.Value); }
                 catch { /* one failing channel never stops the others */ }
             }
 
             channels.Add(new ChannelState(
                 id,
-                settings.ChannelNames?.GetValueOrDefault(id) ?? id,
+                ChannelRoles.DisplayName(role),
                 role,
                 reading?.Rpm,
                 target ?? reading?.Percent ?? 0,
                 managed));
         }
 
-        bool rgbOk = UpdateGauge(profile, settings, cpuAvg, seconds);
+        bool rgbOk = UpdateGauge(settings, cpuAvg, seconds);
         RetryStaticLight(seconds);
 
         return new EngineState(
             snapshot, cpuAvg, gpuAvg, safety, channels,
-            LightColorOf(profile), profile.Name, rgbOk && RgbIsAvailable());
+            LightColorOf(settings), FanModes.DisplayName(settings.FanMode), rgbOk && RgbIsAvailable());
     }
 
     /// <summary>Best effort: every channel to 100; regulators reset so recovery ramps down smoothly.</summary>
@@ -126,7 +121,8 @@ public sealed class ControlEngine
         {
             try { _fans.Set(id, 100); }
             catch { /* keep going */ }
-            channels.Add(new ChannelState(id, id, ChannelRoles.RoleOf(id), null, 100, true));
+            var role = ChannelRoles.LegacyRoleOf(id);
+            channels.Add(new ChannelState(id, ChannelRoles.DisplayName(role), role, null, 100, true));
         }
         foreach (var regulator in _regulators.Values) regulator.Reset(100);
 
@@ -137,12 +133,11 @@ public sealed class ControlEngine
     {
         if (_shutDown) return;
         var settings = _settings();
-        var profile = ActiveProfileOf(settings);
 
-        try { _power.TrySet(profile.PowerMode); }
+        try { _power.TrySet(settings.PowerMode); }
         catch { /* power mode is best effort */ }
 
-        var light = profile.Light;
+        var light = settings.Light;
         _staticLightPending = false;
         if (light.Effect == LightEffect.TemperatureGauge)
         {
@@ -160,7 +155,7 @@ public sealed class ControlEngine
     /// <summary>Static/Breathing/Off are one-shot; when the send fails they are retried (at most every 5 s) until one succeeds.</summary>
     private void TryApplyStaticLight()
     {
-        var light = ActiveProfileOf(_settings()).Light;
+        var light = _settings().Light;
         if (light.Effect == LightEffect.TemperatureGauge) { _staticLightPending = false; return; }
         try
         {
@@ -200,10 +195,10 @@ public sealed class ControlEngine
     }
 
     private double Target(
-        string id, ChannelRole role, FanReading? reading, Profile profile, AppSettings settings,
+        string id, ChannelRole role, FanReading? reading, AppSettings settings,
         double? cpuAvg, double? gpuAvg, SafetyState safety, bool fullSpeed, double seconds)
     {
-        var regulator = RegulatorFor(id, reading);
+        var regulator = RegulatorFor(id, role, reading);
         double target;
         try
         {
@@ -214,9 +209,9 @@ public sealed class ControlEngine
             }
 
             if (role == ChannelRole.Pump)
-                return Math.Clamp((double)profile.PumpPercent, SafetyLimits.PumpMin, 100);
+                return Math.Clamp((double)settings.PumpPercent, SafetyLimits.PumpMin, 100);
 
-            regulator.Curve = CurveFor(id, role, profile).Sanitized(ChannelRoles.MinPercent(id));
+            regulator.Curve = CurveFor(role, settings).Sanitized(ChannelRoles.MinPercent(role));
 
             if (cpuAvg is not double cpu)
             {
@@ -246,53 +241,41 @@ public sealed class ControlEngine
         return target;
     }
 
-    private ChannelRegulator RegulatorFor(string id, FanReading? reading)
+    private ChannelRegulator RegulatorFor(string id, ChannelRole role, FanReading? reading)
     {
         if (_regulators.TryGetValue(id, out var regulator)) return regulator;
 
-        double min = ChannelRoles.MinPercent(id);
-        regulator = new ChannelRegulator(DefaultCurve(RadiatorChannel), min);
+        double min = ChannelRoles.MinPercent(role);
+        regulator = new ChannelRegulator(BuiltInFanModes.Default(FanMode.Balanced).Radiator, min);
         double start = reading?.Percent is double p && double.IsFinite(p) ? Math.Clamp(p, min, 100) : min;
         regulator.Reset(start);
         _regulators[id] = regulator;
         return regulator;
     }
 
-    private bool IsManaged(string id, ChannelRole role, FanReading? reading, Profile profile, AppSettings settings)
+    private bool IsManaged(string id, ChannelRole role, FanReading? reading)
     {
         if (role != ChannelRole.Case) return true;
-        if (Usable(profile.Curves.GetValueOrDefault(id))) return true;
+        if (_managedCaseChannels.Contains(id)) return true;
         if (reading?.Rpm is not > 0) return false;
 
-        // Newly spinning fan on an empty header: give it a copy of the case curve.
-        var template = profile.Curves.GetValueOrDefault(CaseTemplateChannel);
-        if (!Usable(template)) template = DefaultCurve(CaseTemplateChannel);
-        profile.Curves[id] = new FanCurve(template!.Points.ToList());
-        SettingsChanged?.Invoke();
+        _managedCaseChannels.Add(id); // newly spinning fan on an empty header: manage it like the case fans
         return true;
     }
 
-    private static FanCurve CurveFor(string id, ChannelRole role, Profile profile)
+    private static FanCurve CurveFor(ChannelRole role, AppSettings settings)
     {
-        var curve = profile.Curves.GetValueOrDefault(id);
-        if (Usable(curve)) return curve!;
-        if (role == ChannelRole.Case)
-        {
-            var template = profile.Curves.GetValueOrDefault(CaseTemplateChannel);
-            return Usable(template) ? template! : DefaultCurve(CaseTemplateChannel);
-        }
-        return DefaultCurve(RadiatorChannel);
+        var defaults = BuiltInFanModes.Default(settings.FanMode);
+        var curves = settings.FanModes.GetValueOrDefault(settings.FanMode);
+        var curve = role == ChannelRole.Case ? curves?.Case : curves?.Radiator;
+        if (curve?.Points is { Count: > 0 }) return curve;
+        return role == ChannelRole.Case ? defaults.Case : defaults.Radiator;
     }
 
-    private static bool Usable(FanCurve? curve) => curve?.Points is { Count: > 0 };
-
-    private static FanCurve DefaultCurve(string channel) =>
-        BuiltInProfiles.Default(BuiltInProfiles.Balanced).Curves[channel];
-
-    private bool UpdateGauge(Profile profile, AppSettings settings, double? cpuAvg, double seconds)
+    private bool UpdateGauge(AppSettings settings, double? cpuAvg, double seconds)
     {
         _secondsSinceLightSend += seconds;
-        var light = profile.Light;
+        var light = settings.Light;
         if (light.Effect != LightEffect.TemperatureGauge || cpuAvg is not double cpu) return true;
 
         if (GaugeColor(settings, cpu) is not Rgb color) return true; // invalid color stops: leave the light as is
@@ -325,11 +308,11 @@ public sealed class ControlEngine
         }
     }
 
-    private Rgb? LightColorOf(Profile profile) => profile.Light.Effect switch
+    private Rgb? LightColorOf(AppSettings settings) => settings.Light.Effect switch
     {
         LightEffect.TemperatureGauge => _lastSentColor,
         LightEffect.Off => null,
-        _ => profile.Light.Color,
+        _ => settings.Light.Color,
     };
 
     private bool RgbIsAvailable()
@@ -359,12 +342,6 @@ public sealed class ControlEngine
 
     private static double? Finite(double? value) =>
         value is double v && double.IsFinite(v) ? v : null;
-
-    private static Profile ActiveProfileOf(AppSettings settings) =>
-        settings.Profiles.FirstOrDefault(p => p.Name == settings.ActiveProfile)
-        ?? settings.Profiles.FirstOrDefault(p => p.Name == BuiltInProfiles.Balanced)
-        ?? settings.Profiles.FirstOrDefault()
-        ?? BuiltInProfiles.Default(BuiltInProfiles.Balanced);
 
     private EngineState EmptyState() => new(
         new SensorSnapshot(null, null, null, null, [], []),

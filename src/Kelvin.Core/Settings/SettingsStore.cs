@@ -7,7 +7,7 @@ namespace Kelvin.Core.Settings;
 
 public sealed class SettingsStore
 {
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter() },
@@ -24,6 +24,15 @@ public sealed class SettingsStore
         try
         {
             var json = File.ReadAllText(_path);
+            if (SettingsMigration.IsV1(json))
+            {
+                var dir = Path.GetDirectoryName(Path.GetFullPath(_path))!;
+                File.Copy(_path, Path.Combine(dir, "ayarlar.v1.json"), overwrite: true);
+                var migrated = Sanitize(SettingsMigration.FromV1(json));
+                Save(migrated);
+                return migrated;
+            }
+
             var settings = JsonSerializer.Deserialize<AppSettings>(json, Options)
                 ?? throw new JsonException("Boş ayar dosyası.");
             return Sanitize(settings);
@@ -61,33 +70,32 @@ public sealed class SettingsStore
 
     private static AppSettings Sanitize(AppSettings s)
     {
-        s.Profiles = (s.Profiles ?? new()).Where(p => p is not null && !string.IsNullOrWhiteSpace(p.Name)).ToList();
+        s.SchemaVersion = 2;
 
-        foreach (var p in s.Profiles)
+        var modes = new Dictionary<FanMode, FanModeCurves>();
+        foreach (var mode in Enum.GetValues<FanMode>())
         {
-            var curves = new Dictionary<string, FanCurve>();
-            foreach (var (id, curve) in p.Curves ?? new())
+            var defaults = BuiltInFanModes.Default(mode);
+            s.FanModes ??= new();
+            s.FanModes.TryGetValue(mode, out var saved);
+            modes[mode] = new FanModeCurves
             {
-                if (curve?.Points is { Count: > 0 })
-                    curves[id] = curve.Sanitized(ChannelRoles.MinPercent(id));
-            }
-            p.Curves = curves;
-            p.PumpPercent = p.PumpPercent < 90 ? 80 : 100;
-            p.Light ??= new LightSettings();
-            p.Light = p.Light with { Brightness = Math.Clamp(p.Light.Brightness, 0, 10) };
+                Radiator = SanitizeCurve(saved?.Radiator, defaults.Radiator, ChannelRole.Radiator),
+                Case = SanitizeCurve(saved?.Case, defaults.Case, ChannelRole.Case),
+            };
         }
+        s.FanModes = modes;
 
-        foreach (var builtIn in BuiltInProfiles.Create())
-        {
-            if (s.Profiles.All(p => p.Name != builtIn.Name)) s.Profiles.Add(builtIn);
-        }
-
-        if (s.Profiles.All(p => p.Name != s.ActiveProfile)) s.ActiveProfile = BuiltInProfiles.Balanced;
+        s.PumpPercent = s.PumpPercent < 90 ? 80 : 100;
+        s.Light ??= new LightSettings();
+        s.Light = s.Light with { Brightness = Math.Clamp(s.Light.Brightness, 0, 10) };
 
         if (s.ColorStops is null || s.ColorStops.Count == 0)
             s.ColorStops = TemperatureColorScale.Default.ToList();
 
-        s.ChannelNames ??= AppSettings.DefaultChannelNames();
         return s;
     }
+
+    private static FanCurve SanitizeCurve(FanCurve? saved, FanCurve fallback, ChannelRole role) =>
+        saved?.Points is { Count: > 0 } ? saved.Sanitized(ChannelRoles.MinPercent(role)) : fallback;
 }
