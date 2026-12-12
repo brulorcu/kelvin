@@ -116,7 +116,7 @@ public sealed class ControlEngine
 
         // 4./5. Probe, or the runtime wiring check.
         if (_probe is not null) FeedProbe(snapshot.Fans, seconds, settings);
-        else WatchWiring(snapshot.Fans, RunRoles(EffectiveRoles(ids, settings), settings), seconds);
+        else WatchWiring(snapshot.Fans, WatchedRoles(EffectiveRoles(ids, settings), settings), seconds);
         if (_probe is null && ProbeDue()) StartProbe(ids);
 
         // 6.–8. Targets by effective role, then set the fans.
@@ -295,6 +295,20 @@ public sealed class ControlEngine
                 ? WiringPlanner.DefaultAssignment(new Dictionary<string, ProbeClass> { [id] = probe })[id]
                 : ChannelRoles.LegacyRoleOf(id);
         }
+        return roles;
+    }
+
+    /// <summary>
+    /// The roles the runtime check watches: the run roles, except that a header which is Pump only through its saved
+    /// role (R8) and that the last probe saw empty keeps its decision role (R9). The pump has left that header, so
+    /// its 0 rpm must not raise POMPA DURDU; it still keeps the pump floor through the run roles.
+    /// </summary>
+    private Dictionary<string, ChannelRole> WatchedRoles(Dictionary<string, ChannelRole> effective, AppSettings settings)
+    {
+        var roles = RunRoles(effective, settings);
+        foreach (var (id, role) in effective)
+            if (role != ChannelRole.Pump && roles[id] == ChannelRole.Pump && ProbeOf(id) == ProbeClass.Empty)
+                roles[id] = role;
         return roles;
     }
 

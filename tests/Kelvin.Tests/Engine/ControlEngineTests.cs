@@ -586,6 +586,45 @@ public class ControlEngineTests
         Assert.True(Run(engine, SafetyLimits.PumpStoppedSeconds - 1).PumpStopped);
     }
 
+    [Fact]
+    public void Engine_PumpMovedOffEmptySavedPumpHeader_NoPumpStopped()
+    {
+        LegacySaved();
+        // The pump moved to "CPU Fan"; "Pump Fan" (saved Pump) is now empty.
+        _sensors.RpmFor = (id, p) => id switch { Cpu => PumpRpm(p), Case1 => CaseRpm(p), _ => 0 };
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks);
+        Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
+        Assert.Equal(ProbeClass.Empty, state.Wiring.Probe[Pump]);
+
+        for (int i = 0; i < 2 * SafetyLimits.PumpStoppedSeconds + 5; i++)
+        {
+            state = engine.Tick(1);
+            Assert.False(state.PumpStopped, $"POMPA DURDU after {i + 1} s");
+        }
+        Assert.True(_fans.Last[Case1] < 100, "no all-100");
+        Assert.True(state.Wiring.CableWarning);
+        Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"pump at {c.Percent}"));
+        Assert.All(_fans.Calls.Where(c => c.Id == Pump), c => Assert.True(c.Percent >= SafetyLimits.PumpMin)); // R8 floor kept
+    }
+
+    [Fact]
+    public void Engine_PumpMissing_SavedPumpHeaderAtZero_StillRaisesPumpStopped()
+    {
+        LegacySaved();
+        _sensors.RpmFor = (id, p) => id switch { Cpu => RadiatorRpm(p), Case1 => CaseRpm(p), _ => 0 }; // no pump anywhere
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks);
+        Assert.Equal(WiringStatus.PumpMissing, state.Wiring.Status);
+
+        for (int second = 1; second < SafetyLimits.PumpStoppedSeconds; second++)
+            Assert.False(engine.Tick(1).PumpStopped);
+
+        var calls = CallsOfTick(engine, out state);
+        Assert.True(state.PumpStopped);
+        Assert.All(calls, c => Assert.Equal(100, c.Percent));
+    }
+
     // 10
     [Fact]
     public void Engine_CaseChannelsFollowCaseCurveOfActiveFanMode()
