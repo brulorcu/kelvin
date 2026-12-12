@@ -14,4 +14,17 @@ public static class SafetyLimits
 
     public const int EmergencySeconds = 3;
     public const int LostTicks = 3;
+
+    /// <summary>A header whose probe peak reaches this RPM carries a pump.</summary>
+    public const double PumpRpmThreshold = 2600;
+    /// <summary>Below this RPM at a high command, the pump header likely carries a fan.</summary>
+    public const double PumpFanSuspectRpm = 1500;
+    public const int PumpStoppedSeconds = 5;
+    public const int PumpFanSuspectSeconds = 10;
+
+    public const int ProbeSeconds = 6;
+    /// <summary>The probe result is the peak RPM from this second to <see cref="ProbeSeconds"/>.</summary>
+    public const int ProbeWindowStart = 4;
+    public const int ProbeRetrySeconds = 30;
+    public const int ReprobeMinIntervalSeconds = 30;
 }
