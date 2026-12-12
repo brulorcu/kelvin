@@ -12,7 +12,7 @@ namespace Kelvin.Core.Engine;
 /// </summary>
 public sealed class ControlEngine
 {
-    private const int AverageWindow = 5;
+    private const double AverageTimeConstantSeconds = 5; // TODO Task 7: replaced by response-speed EMA
     private const double StaticRetrySeconds = 5;
 
     private readonly ISensorSource _sensors;
@@ -24,8 +24,8 @@ public sealed class ControlEngine
     private readonly SafetyMonitor _safety = new();
     private readonly Dictionary<string, ChannelRegulator> _regulators = new();
     private readonly HashSet<string> _managedCaseChannels = ["System Fan #1"];
-    private RollingAverage _cpuAverage = new(AverageWindow);
-    private RollingAverage _gpuAverage = new(AverageWindow);
+    private ExponentialAverage _cpuAverage = new(AverageTimeConstantSeconds);
+    private ExponentialAverage _gpuAverage = new(AverageTimeConstantSeconds);
 
     private double? _lastCpuAvg;
     private Rgb? _lastSentColor;
@@ -74,8 +74,8 @@ public sealed class ControlEngine
         // Same "missing" definition for averages and safety: any non-finite value is missing.
         double? cpuRaw = Finite(snapshot.CpuTempC);
         double? gpuRaw = Finite(snapshot.GpuTempC);
-        double? cpuAvg = cpuRaw is double c ? _cpuAverage.Add(c) : null;
-        double? gpuAvg = gpuRaw is double g ? _gpuAverage.Add(g) : null;
+        double? cpuAvg = cpuRaw is double c ? _cpuAverage.Add(c, 1) : null;
+        double? gpuAvg = gpuRaw is double g ? _gpuAverage.Add(g, 1) : null;
         _lastCpuAvg = cpuAvg;
 
         var safety = _safety.Update(cpuRaw, gpuRaw, seconds);
@@ -179,8 +179,8 @@ public sealed class ControlEngine
     public void OnResume()
     {
         if (_shutDown) return;
-        _cpuAverage = new RollingAverage(AverageWindow);
-        _gpuAverage = new RollingAverage(AverageWindow);
+        _cpuAverage = new ExponentialAverage(AverageTimeConstantSeconds);
+        _gpuAverage = new ExponentialAverage(AverageTimeConstantSeconds);
         _lastCpuAvg = null;
         _regulators.Clear();
         ApplyActiveProfile();

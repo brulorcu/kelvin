@@ -7,19 +7,6 @@ public class RegulatorTests
     private static FanCurve Curve() => new([new(50, 20), new(90, 100)]);
 
     [Fact]
-    public void RollingAverage_SlidesWindow()
-    {
-        var avg = new RollingAverage(5);
-        foreach (var v in new[] { 60, 60, 60, 60.0 }) avg.Add(v);
-        Assert.Equal(62, avg.Add(70), 3);
-        Assert.Equal(64, avg.Add(70), 3);
-    }
-
-    [Fact]
-    public void RollingAverage_PartialWindow_AveragesWhatItHas() =>
-        Assert.Equal(60, new RollingAverage(5).Add(60), 3);
-
-    [Fact]
     public void Hysteresis_HoldsWithinBand_ThenFollowsDown()
     {
         var h = new HysteresisFilter(3);
@@ -37,13 +24,29 @@ public class RegulatorTests
     }
 
     [Fact]
-    public void Ramp_LimitsStepBothDirections()
+    public void Ramp_UpFiveDownTwo()
     {
-        Assert.Equal(55, Ramp.Step(50, 80, 1));
+        Assert.Equal(55, Ramp.Step(50, 100, 1));
+        Assert.Equal(48, Ramp.Step(50, 0, 1));
         Assert.Equal(80, Ramp.Step(78, 80, 1));
-        Assert.Equal(45, Ramp.Step(50, 20, 1));
-        Assert.Equal(20, Ramp.Step(22, 20, 1));
+        Assert.Equal(20, Ramp.Step(21, 20, 1));
         Assert.Equal(60, Ramp.Step(50, 80, 2));
+        Assert.Equal(46, Ramp.Step(50, 0, 2));
+    }
+
+    [Fact]
+    public void Regulator_FallsAtMostTwoPercentPerSecond()
+    {
+        var r = new ChannelRegulator(Curve(), 20);
+        r.Reset(100);
+        var prev = r.Current;
+        for (var i = 0; i < 10; i++)
+        {
+            var now = r.Update(30, 1);
+            Assert.True(prev - now <= 2.0 + 1e-9);
+            prev = now;
+        }
+        Assert.Equal(80, prev, 6);
     }
 
     [Fact]
