@@ -1,6 +1,5 @@
 using System.Windows;
 using Kelvin.App.Services;
-using Wpf.Ui.Appearance;
 
 namespace Kelvin.App;
 
@@ -82,7 +81,12 @@ public partial class App : Application
             _host?.StopBlocking();
         };
 
-        ApplicationThemeManager.ApplySystemTheme();
+        // The HUD theme is always dark (ThemesDictionary Theme="Dark"); glows follow the Windows animation setting.
+        ApplyMotionPreference();
+        SystemParameters.StaticPropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SystemParameters.ClientAreaAnimation)) ApplyMotionPreference();
+        };
 
         _host = new EngineHost();
         _host.Start();
@@ -92,6 +96,10 @@ public partial class App : Application
         _window.InitializeTray();
         if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
     }
+
+    /// <summary>Turns the HUD glows off while Windows animations are off (RingGauge checks the setting itself).</summary>
+    private void ApplyMotionPreference() =>
+        Resources["HudGlowOpacity"] = SystemParameters.ClientAreaAnimation ? 1.0 : 0.0;
 
     private const int MaxUiExceptions = 20;
     private static readonly TimeSpan UiExceptionWindow = TimeSpan.FromSeconds(60);

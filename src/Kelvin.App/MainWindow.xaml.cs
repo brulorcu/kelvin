@@ -1,16 +1,18 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Navigation;
 using Kelvin.App.Pages;
 using Kelvin.App.Services;
 using Kelvin.Core.Alerts;
 using Kelvin.Core.Engine;
-using Wpf.Ui.Appearance;
-using Wpf.Ui.Controls;
 
 namespace Kelvin.App;
 
-public partial class MainWindow : FluentWindow
+public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
     private readonly EngineHost _host;
     private readonly App _app;
@@ -19,18 +21,25 @@ public partial class MainWindow : FluentWindow
     /// the window's first update are shown too.</summary>
     private AlertEvent? _lastAlert;
 
+    /// <summary>The user closed the MSI Center strip for this session.</summary>
+    private bool _msiClosed;
+    private IReadOnlyList<AlertStrip> _strips = [];
+    private readonly Dictionary<RadioButton, Page> _pages = [];
+
     public MainWindow(EngineHost host, App app)
     {
         _host = host;
         _app = app;
         InitializeComponent();
-        SystemThemeWatcher.Watch(this);
+        PageHost.Navigated += ClearJournal;
 
-        MsiBar.IsOpen = host.MsiConflicts.Count > 0;
-        Loaded += (_, _) => RootNavigation.Navigate(typeof(DashboardPage));
         host.Updated += OnHostUpdated;
         host.HardwareFaultChanged += OnHardwareFaultChanged;
-        Loaded += (_, _) => ApplyHardwareFault();
+        Loaded += (_, _) =>
+        {
+            NavDashboard.IsChecked = true;
+            ApplyStrips();
+        };
     }
 
     public void ShowAndActivate()
@@ -70,28 +79,94 @@ public partial class MainWindow : FluentWindow
         Dispatcher.BeginInvoke(() => ApplyState(state));
 
     private void OnHardwareFaultChanged() =>
-        Dispatcher.BeginInvoke(ApplyHardwareFault);
-
-    private void ApplyHardwareFault()
-    {
-        string? fault = _host.HardwareFault;
-        HardwareBar.IsOpen = fault != null;
-        if (fault != null)
+        Dispatcher.BeginInvoke(() =>
         {
-            CpuLostBar.IsOpen = false; // "fans at 100%" would be wrong: nothing is being controlled
-            _tray?.Update(_host.Latest, fault);
-        }
-    }
+            ApplyStrips();
+            if (_host.HardwareFault is { } fault) _tray?.Update(_host.Latest, fault);
+        });
 
     private void ApplyState(EngineState state)
     {
-        bool fault = _host.HardwareFault != null;
-        CpuLostBar.IsOpen = state.Safety.CpuLost && !fault;
-        EmergencyBar.IsOpen = state.Safety.Emergency;
-        HardwareBar.IsOpen = fault;
-
+        ApplyStrips();
         _tray?.Update(state, _host.HardwareFault);
         NotifyRaises(state);
+    }
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton item) return;
+        if (!_pages.TryGetValue(item, out var page))
+        {
+            page = item == NavFans ? new FansPage()
+                : item == NavLighting ? new LightingPage()
+                : item == NavSettings ? new SettingsPage()
+                : new DashboardPage();
+            _pages[item] = page;
+        }
+        PageHost.Navigate(page);
+    }
+
+    /// <summary>One page at a time, no history: drops the back stack once a navigation lands.</summary>
+    private void ClearJournal(object sender, NavigationEventArgs e)
+    {
+        while (PageHost.CanGoBack) PageHost.RemoveBackEntry();
+    }
+
+    /// <summary>Rebuilds the warning strips when what they show has changed (a rebuild every tick would steal focus).</summary>
+    private void ApplyStrips()
+    {
+        bool msi = _host.MsiConflicts.Count > 0 && !_msiClosed;
+        var strips = AlertStrips.For(_host.Latest, _host.HardwareFault, msi);
+        if (strips.SequenceEqual(_strips)) return;
+        _strips = strips;
+
+        StripHost.Children.Clear();
+        foreach (var strip in strips) StripHost.Children.Add(BuildStrip(strip));
+    }
+
+    private Border BuildStrip(AlertStrip strip)
+    {
+        var row = new DockPanel { LastChildFill = true };
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+        if (strip.CanConfirm) actions.Children.Add(StripButton("Doğru, kaydet", "HudButton", () => _host.ConfirmWiring()));
+        if (strip.CanFix) actions.Children.Add(StripButton("Elle düzelt", "HudButtonGhost", () => NavFans.IsChecked = true));
+        if (strip.Closable)
+        {
+            var close = StripButton("\uE711", "HudButtonGhost", () =>
+            {
+                _msiClosed = true;
+                ApplyStrips();
+            });
+            close.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"); // the ✕ glyph
+            AutomationProperties.SetName(close, "Kapat");
+            actions.Children.Add(close);
+        }
+        DockPanel.SetDock(actions, Dock.Right);
+        row.Children.Add(actions);
+
+        var title = new TextBlock { Text = strip.Title, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(title, Dock.Left);
+        row.Children.Add(title);
+        row.Children.Add(new TextBlock { Text = strip.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+
+        var border = new Border { Child = row };
+        border.SetResourceReference(StyleProperty, strip.Tone switch
+        {
+            StripTone.Red => "HudAlertRed",
+            StripTone.Amber => "HudAlertAmber",
+            _ => "HudAlertBlue",
+        });
+        AutomationProperties.SetName(border, $"{strip.Title}: {strip.Text}");
+        return border;
+    }
+
+    private static Button StripButton(string text, string styleKey, Action click)
+    {
+        var button = new Button { Content = text, Margin = new Thickness(6, 0, 0, 0) };
+        button.SetResourceReference(StyleProperty, styleKey);
+        button.Click += (_, _) => click();
+        return button;
     }
 
     /// <summary>One balloon per engine raise: the entries added to the alert snapshot since the last update, oldest first.</summary>

@@ -1,0 +1,294 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- "Teknik HUD" tokens (spec §11). Square corners, always dark. -->
+    <Color x:Key="HudBackgroundColor">#0B0B10</Color>
+    <Color x:Key="HudLineColor">#1E293B</Color>
+    <Color x:Key="HudTextColor">#F8FAFC</Color>
+    <Color x:Key="HudSecondaryColor">#94A3B8</Color>
+    <Color x:Key="HudMutedColor">#64748B</Color>
+    <Color x:Key="HudAccentColor">#3B82F6</Color>
+    <Color x:Key="HudPumpColor">#22D3EE</Color>
+    <Color x:Key="HudAmberColor">#F59E0B</Color>
+    <Color x:Key="HudRedColor">#EF4444</Color>
+    <!-- Ghost button and chip border, as in the approved mockup. -->
+    <Color x:Key="HudGhostColor">#334155</Color>
+
+    <SolidColorBrush x:Key="HudBackgroundBrush" Color="{StaticResource HudBackgroundColor}" />
+    <SolidColorBrush x:Key="HudLineBrush" Color="{StaticResource HudLineColor}" />
+    <SolidColorBrush x:Key="HudTextBrush" Color="{StaticResource HudTextColor}" />
+    <SolidColorBrush x:Key="HudSecondaryBrush" Color="{StaticResource HudSecondaryColor}" />
+    <SolidColorBrush x:Key="HudMutedBrush" Color="{StaticResource HudMutedColor}" />
+    <SolidColorBrush x:Key="HudAccentBrush" Color="{StaticResource HudAccentColor}" />
+    <SolidColorBrush x:Key="HudPumpBrush" Color="{StaticResource HudPumpColor}" />
+    <SolidColorBrush x:Key="HudAmberBrush" Color="{StaticResource HudAmberColor}" />
+    <SolidColorBrush x:Key="HudRedBrush" Color="{StaticResource HudRedColor}" />
+    <SolidColorBrush x:Key="HudGhostBrush" Color="{StaticResource HudGhostColor}" />
+
+    <!-- Background with grid lines #3B82F6 at 6% opacity, 22 px apart. -->
+    <DrawingBrush x:Key="HudGridBrush" TileMode="Tile" Stretch="None"
+                  Viewport="0,0,22,22" ViewportUnits="Absolute" Viewbox="0,0,22,22" ViewboxUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="{StaticResource HudBackgroundBrush}">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,22,22" />
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <SolidColorBrush Color="{StaticResource HudAccentColor}" Opacity="0.06" />
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Geometry>
+                        <GeometryGroup>
+                            <RectangleGeometry Rect="0,0,22,1" />
+                            <RectangleGeometry Rect="0,1,1,21" />
+                        </GeometryGroup>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
+    <!-- Embedded fonts (SIL OFL, Assets/Fonts). -->
+    <FontFamily x:Key="HudFontHeading">pack://application:,,,/Assets/Fonts/#Exo</FontFamily>
+    <FontFamily x:Key="HudFontMono">pack://application:,,,/Assets/Fonts/#Roboto Mono</FontFamily>
+
+    <!-- 1 normally; App sets it to 0 when Windows animations are off, which turns the glows off. -->
+    <sys:Double x:Key="HudGlowOpacity">1</sys:Double>
+
+    <Style x:Key="HudFocusVisual">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Rectangle Margin="-3" Stroke="{StaticResource HudAccentBrush}" StrokeThickness="1"
+                               StrokeDashArray="2 2" SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Text -->
+    <Style x:Key="HudLabel" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource HudFontMono}" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="Foreground" Value="{StaticResource HudMutedBrush}" />
+    </Style>
+
+    <Style x:Key="HudValue" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource HudFontMono}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{StaticResource HudTextBrush}" />
+    </Style>
+
+    <!-- Thin square frame around a block of content. -->
+    <Style x:Key="HudPanel" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{StaticResource HudLineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="14" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- Channel id tag, e.g. CPU_FAN (a ContentControl, so underscores are not access keys). -->
+    <Style x:Key="HudChip" TargetType="ContentControl">
+        <Setter Property="FontFamily" Value="{StaticResource HudFontMono}" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="Foreground" Value="{StaticResource HudSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource HudGhostBrush}" />
+        <Setter Property="Padding" Value="6,2" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                            Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center" RecognizesAccessKey="False" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Segmented choice (mode selectors, navigation). The checked one gets the accent frame and an inner glow. -->
+    <Style x:Key="HudSegment" TargetType="RadioButton">
+        <Setter Property="FontFamily" Value="{StaticResource HudFontMono}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{StaticResource HudSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource HudLineBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="12,7" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HudFocusVisual}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" SnapsToDevicePixels="True">
+                        <Grid>
+                            <Grid x:Name="Glow" Visibility="Collapsed" Opacity="{DynamicResource HudGlowOpacity}" IsHitTestVisible="False">
+                                <Rectangle Height="7" VerticalAlignment="Top">
+                                    <Rectangle.Fill>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#4D3B82F6" Offset="0" />
+                                            <GradientStop Color="#003B82F6" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Rectangle.Fill>
+                                </Rectangle>
+                                <Rectangle Height="7" VerticalAlignment="Bottom">
+                                    <Rectangle.Fill>
+                                        <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+                                            <GradientStop Color="#4D3B82F6" Offset="0" />
+                                            <GradientStop Color="#003B82F6" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Rectangle.Fill>
+                                </Rectangle>
+                                <Rectangle Width="7" HorizontalAlignment="Left">
+                                    <Rectangle.Fill>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#4D3B82F6" Offset="0" />
+                                            <GradientStop Color="#003B82F6" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Rectangle.Fill>
+                                </Rectangle>
+                                <Rectangle Width="7" HorizontalAlignment="Right">
+                                    <Rectangle.Fill>
+                                        <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
+                                            <GradientStop Color="#4D3B82F6" Offset="0" />
+                                            <GradientStop Color="#003B82F6" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Rectangle.Fill>
+                                </Rectangle>
+                            </Grid>
+                            <ContentPresenter Margin="{TemplateBinding Padding}" RecognizesAccessKey="False"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource HudGhostBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource HudTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource HudAccentBrush}" />
+                            <Setter TargetName="Glow" Property="Visibility" Value="Visible" />
+                            <Setter Property="Foreground" Value="{StaticResource HudTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="HudButton" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource HudFontMono}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{StaticResource HudTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource HudAccentBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HudFocusVisual}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" SnapsToDevicePixels="True">
+                        <ContentPresenter Margin="{TemplateBinding Padding}" RecognizesAccessKey="False"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="#1A3B82F6" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="#333B82F6" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="HudButtonGhost" TargetType="Button" BasedOn="{StaticResource HudButton}">
+        <Setter Property="Foreground" Value="{StaticResource HudSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource HudGhostBrush}" />
+    </Style>
+
+    <!-- On/off switch, square like the rest of the HUD. Give it an AutomationProperties.Name where used. -->
+    <Style x:Key="HudToggle" TargetType="ToggleButton">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HudFocusVisual}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Track" Width="38" Height="20" Background="{StaticResource HudLineBrush}" SnapsToDevicePixels="True">
+                        <Border x:Name="Knob" Width="14" Height="14" Margin="3,0,0,0" HorizontalAlignment="Left"
+                                Background="{StaticResource HudMutedBrush}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Track" Property="Background" Value="{StaticResource HudAccentBrush}" />
+                            <Setter TargetName="Knob" Property="Background" Value="White" />
+                            <Setter TargetName="Knob" Property="Margin" Value="21,0,0,0" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Warning strips (Border): amber KABLO, red POMPA DURDU / SICAKLIK / ACİL DURUM / HATA, blue info. -->
+    <Style x:Key="HudAlertBase" TargetType="Border">
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="Margin" Value="0,0,0,6" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="TextElement.FontFamily" Value="{StaticResource HudFontMono}" />
+        <Setter Property="TextElement.FontSize" Value="12" />
+        <Setter Property="TextElement.Foreground" Value="{StaticResource HudTextBrush}" />
+    </Style>
+
+    <Style x:Key="HudAlertAmber" TargetType="Border" BasedOn="{StaticResource HudAlertBase}">
+        <Setter Property="BorderBrush" Value="{StaticResource HudAmberBrush}" />
+        <Setter Property="Background">
+            <Setter.Value>
+                <SolidColorBrush Color="{StaticResource HudAmberColor}" Opacity="0.08" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="HudAlertRed" TargetType="Border" BasedOn="{StaticResource HudAlertBase}">
+        <Setter Property="BorderBrush" Value="{StaticResource HudRedBrush}" />
+        <Setter Property="Background">
+            <Setter.Value>
+                <SolidColorBrush Color="{StaticResource HudRedColor}" Opacity="0.1" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="HudAlertBlue" TargetType="Border" BasedOn="{StaticResource HudAlertBase}">
+        <Setter Property="BorderBrush" Value="{StaticResource HudAccentBrush}" />
+        <Setter Property="Background">
+            <Setter.Value>
+                <SolidColorBrush Color="{StaticResource HudAccentColor}" Opacity="0.08" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

@@ -34,6 +34,12 @@
 
   <ItemGroup>
     <Resource Include="Assets\kelvin.ico" />
+    <!-- HUD fonts (SIL OFL 1.1), referenced as pack://application:,,,/Assets/Fonts/#Exo and #Roboto Mono. -->
+    <Resource Include="Assets\Fonts\Exo.ttf" />
+    <Resource Include="Assets\Fonts\RobotoMono.ttf" />
+    <!-- The OFL asks for the licence to travel with the fonts: ship it in Assets\Fonts beside Kelvin.exe. -->
+    <None Include="Assets\Fonts\Exo-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\Fonts\RobotoMono-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
