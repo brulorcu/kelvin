@@ -1,9 +1,10 @@
-using System.Collections.ObjectModel;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kelvin.App.Services;
+using Kelvin.Core.Display;
 using Kelvin.Core.Engine;
 using Kelvin.Core.Lighting;
 using Kelvin.Core.Settings;
@@ -38,126 +39,160 @@ public sealed class Swatch
     ];
 }
 
-/// <summary>One threshold of the temperature gauge: a temperature and its colour.</summary>
-public sealed partial class StopRow : ObservableObject
+/// <summary>A colour square that opens the picker popup: the 1.0 swatches and a "#RRGGBB" box.</summary>
+public sealed partial class ColorChoice : ObservableObject
 {
-    private readonly Func<StopRow, double?, bool> _tryChangeTemp;
-    private readonly Action<StopRow> _colorChanged;
-    private Rgb _color;
-    private double _temp;
-    private string _hex;
+    private readonly Action<Rgb> _changed;
+    private bool _syncing;
 
-    public StopRow(ColorStop stop, Func<StopRow, double?, bool> tryChangeTemp, Action<StopRow> colorChanged)
+    public ColorChoice(Rgb color, Action<Rgb> changed)
     {
-        _tryChangeTemp = tryChangeTemp;
-        _colorChanged = colorChanged;
-        _temp = stop.TempC;
-        _color = stop.Color;
-        _hex = RgbHex.ToHex(stop.Color);
-        PickCommand = new RelayCommand<Swatch>(sw => { if (sw != null) SetColor(sw.Color); });
+        _changed = changed;
+        _color = color;
+        _hex = RgbHex.ToHex(color);
+        PickCommand = new RelayCommand<Swatch>(sw =>
+        {
+            if (sw == null) return;
+            Pick(sw.Color);
+            IsOpen = false;
+        });
+        OpenCommand = new RelayCommand(() => IsOpen = true);
     }
 
     public IReadOnlyList<Swatch> Swatches => Swatch.Presets;
     public IRelayCommand<Swatch> PickCommand { get; }
-    public Rgb Color => _color;
-    public Brush ColorBrush => Swatch.ToBrush(_color);
-    public ColorStop ToStop() => new(_temp, _color);
+    public IRelayCommand OpenCommand { get; }
+    public Brush Brush => Swatch.ToBrush(Color);
 
-    /// <summary>Nullable so a cleared NumberBox does not break binding; null and order violations are rejected.</summary>
-    public double? Temp
-    {
-        get => _temp;
-        set
-        {
-            if (value is double v && v == _temp) return;
-            if (!_tryChangeTemp(this, value)) { RejectedTemp?.Invoke(); return; }
-            _temp = Math.Round(value!.Value);
-            OnPropertyChanged();
-        }
-    }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Brush))]
+    private Rgb _color;
 
-    /// <summary>Raised when an entered temperature was rejected so the view can re-read the old value.</summary>
-    public event Action? RejectedTemp;
-
-    public string Hex
-    {
-        get => _hex;
-        set
-        {
-            if (RgbHex.TryParse(value, out var rgb))
-            {
-                HexInvalid = false;
-                SetColor(rgb);
-            }
-            else
-            {
-                HexInvalid = true;
-                OnPropertyChanged();
-            }
-        }
-    }
-
+    [ObservableProperty] private string _hex;
     [ObservableProperty] private bool _hexInvalid;
+    [ObservableProperty] private bool _isOpen;
 
-    public void SetTempSilently(double temp)
+    /// <summary>Shows <paramref name="color"/> without reporting a change (loading, reset).</summary>
+    public void Show(Rgb color)
     {
-        _temp = temp;
-        OnPropertyChanged(nameof(Temp));
+        _syncing = true;
+        Color = color;
+        Hex = RgbHex.ToHex(color);
+        HexInvalid = false;
+        _syncing = false;
     }
 
-    private void SetColor(Rgb rgb)
+    partial void OnHexChanged(string value)
     {
-        HexInvalid = false;
-        _hex = RgbHex.ToHex(rgb);
-        OnPropertyChanged(nameof(Hex));
-        if (rgb == _color) return;
-        _color = rgb;
-        OnPropertyChanged(nameof(Color));
-        OnPropertyChanged(nameof(ColorBrush));
-        _colorChanged(this);
+        if (_syncing) return;
+        if (RgbHex.TryParse(value, out var rgb)) Pick(rgb);
+        else HexInvalid = true; // keep the typed text, change nothing
+    }
+
+    private void Pick(Rgb rgb)
+    {
+        bool changed = rgb != Color;
+        Show(rgb);
+        if (changed) _changed(rgb);
     }
 }
 
-/// <summary>Lighting page state. Reads <see cref="EngineHost.Latest"/>/<see cref="EngineHost.Updated"/>; every change goes through <see cref="EngineHost.Mutate"/>.</summary>
+/// <summary>One colour stop's box in the zone editor: its colour and the typed degree.</summary>
+public sealed partial class ZoneBox : ObservableObject
+{
+    private readonly Action _edited;
+    private bool _syncing;
+
+    public ZoneBox(int index, ColorStop stop, Action edited)
+    {
+        _edited = edited;
+        Label = DisplayText.StopLabel(index);
+        Color = new ColorChoice(stop.Color, _ => _edited());
+        _tempText = Format(stop.TempC);
+    }
+
+    public string Label { get; }
+    public ColorChoice Color { get; }
+
+    /// <summary>The degree box (updated on focus loss or Enter); the whole set is validated before anything is saved.</summary>
+    [ObservableProperty] private string _tempText;
+
+    public void Show(ColorStop stop)
+    {
+        _syncing = true;
+        TempText = Format(stop.TempC);
+        _syncing = false;
+        Color.Show(stop.Color);
+    }
+
+    partial void OnTempTextChanged(string value)
+    {
+        if (!_syncing) _edited();
+    }
+
+    private static string Format(double tempC) => Math.Round(tempC).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+}
+
+/// <summary>A label on the 40–100 °C colour bar. The view splits the bar at <see cref="Fraction"/> (two star columns)
+/// and places a <see cref="Width"/>-wide label at the split, shifted by <see cref="Left"/>.</summary>
+public sealed record ScaleTick(string Text, double Fraction, TextAlignment Align)
+{
+    public const double Width = 40;
+    public GridLength Before => new(Fraction, GridUnitType.Star);
+    public GridLength After => new(1 - Fraction, GridUnitType.Star);
+    public double Left => Align switch { TextAlignment.Left => 0, TextAlignment.Right => -Width, _ => -Width / 2 };
+}
+
+/// <summary>IŞIK page state. Reads <see cref="EngineHost.Latest"/>/<see cref="EngineHost.Updated"/>; every change goes through <see cref="EngineHost.Mutate"/>.</summary>
 public sealed partial class LightingViewModel : ObservableObject
 {
     private readonly EngineHost _host;
     private readonly Dispatcher _dispatcher;
     private bool _attached;
-    private bool _syncing;
-    private Rgb _color = new(0, 120, 255);
+    private Rgb? _live;
 
     public LightingViewModel(EngineHost host, Dispatcher dispatcher)
     {
         _host = host;
         _dispatcher = dispatcher;
-        PickCommand = new RelayCommand<Swatch>(sw => { if (sw != null) SetColor(sw.Color); });
+        foreach (var effect in Enum.GetValues<LightEffect>())
+            Effects.Add(new ModeChoice((int)effect, DisplayText.EffectLabel(effect), () => SetEffect(effect)));
+        EffectColor = new ColorChoice(new LightSettings().Color, rgb => EditLight(l => l with { Color = rgb }));
+        var defaults = ColorZones.DefaultStops;
+        Zones = Enumerable.Range(0, 3).Select(i => new ZoneBox(i, defaults[i], CommitStops)).ToArray();
         ResetStopsCommand = new RelayCommand(ResetStops);
     }
 
-    public static IReadOnlyList<string> EffectNames { get; } = ["Sıcaklık Göstergesi", "Statik", "Nefes", "Kapalı"];
-    public IReadOnlyList<Swatch> Swatches => Swatch.Presets;
-    public ObservableCollection<StopRow> Stops { get; } = new();
-    public IRelayCommand<Swatch> PickCommand { get; }
+    public List<ModeChoice> Effects { get; } = [];
+    public ColorChoice EffectColor { get; }
+    public IReadOnlyList<ZoneBox> Zones { get; }
     public IRelayCommand ResetStopsCommand { get; }
 
-    [ObservableProperty] private int _effectIndex;
     [ObservableProperty] private bool _showColor;
-    [ObservableProperty] private string _colorHex = "#0078FF";
-    [ObservableProperty] private bool _colorHexInvalid;
     [ObservableProperty] private double _brightness = 10;
     [ObservableProperty] private bool _rgbMissing;
     [ObservableProperty] private Brush? _previewBrush;
+    [ObservableProperty] private Brush? _scaleBrush;
+    [ObservableProperty] private IReadOnlyList<ScaleTick> _ticks = [];
+
+    /// <summary>The <see cref="ColorZones.Validate"/> message for the typed stops; empty when they are valid (and saved).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStopsError))]
+    private string _stopsError = "";
+
+    public bool HasStopsError => StopsError.Length > 0;
+
+    private LightEffect Effect => (LightEffect)(Effects.FirstOrDefault(e => e.IsActive)?.Value ?? 0);
 
     public void Attach()
     {
         if (_attached) return;
         _attached = true;
         _host.Updated += OnUpdated;
-        LoadStops();
         LoadLight();
+        LoadStops();
         if (_host.Latest is { } latest) Apply(latest);
-        else UpdatePreview(null);
+        else UpdatePreview();
     }
 
     public void Detach()
@@ -165,6 +200,8 @@ public sealed partial class LightingViewModel : ObservableObject
         if (!_attached) return;
         _attached = false;
         _host.Updated -= OnUpdated;
+        EffectColor.IsOpen = false;
+        foreach (var zone in Zones) zone.Color.IsOpen = false;
     }
 
     private void OnUpdated(EngineState state) =>
@@ -176,59 +213,42 @@ public sealed partial class LightingViewModel : ObservableObject
     internal void Apply(EngineState state)
     {
         RgbMissing = !state.RgbAvailable;
-        UpdatePreview(state.LightColor);
+        _live = state.LightColor;
+        UpdatePreview();
     }
 
-    private void UpdatePreview(Rgb? live)
+    /// <summary>The colour on the LEDs; the chosen colour for Sabit/Nefes until the engine reports one; nothing when off.</summary>
+    private void UpdatePreview()
     {
-        var effect = (LightEffect)EffectIndex;
-        Rgb? shown = effect == LightEffect.Off ? null : live ?? (effect == LightEffect.TemperatureGauge ? null : _color);
+        var effect = Effect;
+        Rgb? shown = effect == LightEffect.Off ? null
+            : _live ?? (effect == LightEffect.TemperatureGauge ? null : EffectColor.Color);
         PreviewBrush = shown is Rgb c ? Swatch.ToBrush(c) : null;
     }
+
+    // ---- effect, colour, brightness ----
 
     private void LoadLight()
     {
         var light = _host.Settings.Light;
-        _syncing = true;
-        EffectIndex = (int)light.Effect;
-        ShowColor = light.Effect is LightEffect.Static or LightEffect.Breathing;
-        _color = light.Color;
-        ColorHex = RgbHex.ToHex(light.Color);
-        ColorHexInvalid = false;
+        ShowEffect(light.Effect);
+        EffectColor.Show(light.Color);
         Brightness = light.Brightness;
-        _syncing = false;
     }
 
-    partial void OnEffectIndexChanged(int value)
+    private void ShowEffect(LightEffect effect)
     {
-        ShowColor = (LightEffect)value is LightEffect.Static or LightEffect.Breathing;
-        if (_syncing) return;
-        var effect = (LightEffect)value;
+        foreach (var choice in Effects) choice.IsActive = choice.Value == (int)effect;
+        ShowColor = effect is LightEffect.Static or LightEffect.Breathing;
+    }
+
+    private void SetEffect(LightEffect effect)
+    {
+        if (effect == Effect) return;
+        ShowEffect(effect);
+        _live = null; // the old effect's colour is stale until the engine reports again
+        UpdatePreview();
         EditLight(l => l with { Effect = effect });
-        UpdatePreview(null);
-    }
-
-    partial void OnColorHexChanged(string value)
-    {
-        if (_syncing) return;
-        if (RgbHex.TryParse(value, out var rgb))
-        {
-            ColorHexInvalid = false;
-            SetColor(rgb);
-        }
-        else ColorHexInvalid = true;
-    }
-
-    private void SetColor(Rgb rgb)
-    {
-        _syncing = true;
-        ColorHex = RgbHex.ToHex(rgb);
-        ColorHexInvalid = false;
-        _syncing = false;
-        if (rgb == _color) return;
-        _color = rgb;
-        EditLight(l => l with { Color = rgb });
-        UpdatePreview(null);
     }
 
     /// <summary>Called by the view when the slider is released (or changed by keyboard).</summary>
@@ -238,49 +258,69 @@ public sealed partial class LightingViewModel : ObservableObject
         EditLight(l => l with { Brightness = value });
     }
 
-    private void EditLight(Func<LightSettings, LightSettings> change) =>
+    private void EditLight(Func<LightSettings, LightSettings> change)
+    {
+        UpdatePreview();
         _host.Mutate(s => s.Light = change(s.Light), reapply: true);
+    }
 
-    // ---- temperature gauge thresholds (global) ----
+    // ---- colour zones (global) ----
 
     private void LoadStops()
     {
-        Stops.Clear();
-        foreach (var stop in _host.Settings.ColorStops.OrderBy(s => s.TempC))
-            Stops.Add(NewRow(stop));
+        var saved = _host.Settings.ColorStops;
+        var stops = saved is { Count: 3 } && saved.All(s => s is not null) ? saved : ColorZones.DefaultStops;
+        ShowStops(stops);
+        // A file can hold invalid stops (the engine then leaves the light alone); say so instead of hiding it.
+        StopsError = ColorZones.Validate(saved) ?? "";
     }
 
-    private StopRow NewRow(ColorStop stop)
+    private void ShowStops(IReadOnlyList<ColorStop> stops)
     {
-        var row = new StopRow(stop, TryChangeTemp, _ => CommitStops());
-        row.RejectedTemp += () => _dispatcher.BeginInvoke(() => row.SetTempSilently(row.ToStop().TempC));
-        return row;
+        for (int i = 0; i < Zones.Count; i++) Zones[i].Show(stops[i]);
+        StopsError = "";
+        UpdateScale(stops);
     }
 
-    private bool TryChangeTemp(StopRow row, double? value)
-    {
-        if (value is not double v || double.IsNaN(v)) return false;
-        v = Math.Round(v);
-        if (!Stops.Contains(row)) return false;
-        var candidate = Stops.Select(r => r == row ? r.ToStop() with { TempC = v } : r.ToStop()).ToList();
-        if (ColorZones.Validate(candidate) is not null) return false; // 3 stops, increasing, 5 °C apart, 30–100 °C
-
-        // Commit after the row stores the new value.
-        _dispatcher.BeginInvoke(CommitStops);
-        return true;
-    }
-
+    /// <summary>Validates the three boxes together; saves them only when valid, otherwise shows the message.</summary>
     private void CommitStops()
     {
-        var snapshot = Stops.Select(r => r.ToStop()).ToList();
-        _host.Mutate(s => s.ColorStops = snapshot, reapply: true);
+        var error = DisplayText.StopsFromInput(
+            Zones.Select(z => z.TempText).ToArray(), Zones.Select(z => z.Color.Color).ToArray(), out var stops);
+        if (error is not null || stops is null)
+        {
+            StopsError = error ?? "";
+            return;
+        }
+
+        ShowStops(stops); // normalises the boxes ("70°" → "70")
+        _host.Mutate(s => s.ColorStops = stops.ToList(), reapply: true);
     }
 
     private void ResetStops()
     {
         var defaults = ColorZones.DefaultStops.ToList();
+        ShowStops(defaults);
         _host.Mutate(s => s.ColorStops = defaults.ToList(), reapply: true);
-        Stops.Clear();
-        foreach (var stop in defaults) Stops.Add(NewRow(stop));
+    }
+
+    /// <summary>The bar: each stop's colour at its temperature, flat beyond the ends; labels at the stops and the ends.</summary>
+    private void UpdateScale(IReadOnlyList<ColorStop> stops)
+    {
+        var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        foreach (var stop in stops)
+        {
+            var c = stop.Color;
+            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(c.R, c.G, c.B), DisplayText.ScaleFraction(stop.TempC)));
+        }
+        gradient.Freeze();
+        ScaleBrush = gradient;
+
+        var temps = stops.Select(s => s.TempC).ToArray();
+        var ticks = new List<ScaleTick>();
+        if (DisplayText.ShowScaleEdge(40, temps)) ticks.Add(new ScaleTick("40°", 0, TextAlignment.Left));
+        ticks.AddRange(temps.Select(t => new ScaleTick(DisplayText.GaugeText(t), DisplayText.ScaleFraction(t), TextAlignment.Center)));
+        if (DisplayText.ShowScaleEdge(100, temps)) ticks.Add(new ScaleTick("100°", 1, TextAlignment.Right));
+        Ticks = ticks;
     }
 }

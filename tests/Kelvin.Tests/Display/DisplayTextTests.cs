@@ -181,4 +181,56 @@ public class DisplayTextTests
         Assert.Equal(60, DisplayText.CurveMarkerC(ChannelRole.Case, CaseFanSource.MaxCpuGpu, 60, null)); // GPU missing
         Assert.Null(DisplayText.CurveMarkerC(ChannelRole.Case, CaseFanSource.MaxCpuGpu, null, 70)); // the fans hold without CPU
     }
+
+    [Fact]
+    public void LightingAndSettingsLabels()
+    {
+        Assert.Equal(["SICAKLIK", "SABİT", "NEFES", "KAPALI"],
+            Enum.GetValues<LightEffect>().Select(DisplayText.EffectLabel));
+        Assert.Equal(["SAKİN", "NORMAL", "HIZLI"], Enum.GetValues<ResponseSpeed>().Select(DisplayText.ResponseLabel));
+        Assert.Equal(["SOĞUK · ALTI", "ILIK", "SICAK · ÜSTÜ"], Enumerable.Range(0, 3).Select(DisplayText.StopLabel));
+    }
+
+    [Fact]
+    public void ScaleFraction_MapsFortyToHundred()
+    {
+        Assert.Equal(0, DisplayText.ScaleFraction(40));
+        Assert.Equal(0.5, DisplayText.ScaleFraction(70));
+        Assert.Equal(1, DisplayText.ScaleFraction(100));
+        Assert.Equal(0, DisplayText.ScaleFraction(30)); // a valid stop below the bar sits at its left end
+    }
+
+    [Fact]
+    public void ScaleEdge_HiddenWhenAStopLabelWouldOverlapIt()
+    {
+        Assert.True(DisplayText.ShowScaleEdge(40, [65, 75, 85]));
+        Assert.True(DisplayText.ShowScaleEdge(100, [65, 75, 85]));
+        Assert.False(DisplayText.ShowScaleEdge(40, [44, 75, 85]));
+        Assert.False(DisplayText.ShowScaleEdge(100, [65, 75, 96]));
+    }
+
+    [Fact]
+    public void StopsFromInput_Valid_BuildsStops()
+    {
+        var colors = ColorZones.DefaultStops.Select(s => s.Color).ToArray();
+        Assert.Null(DisplayText.StopsFromInput([" 60", "70°", "90"], colors, out var stops));
+        Assert.Equal([new ColorStop(60, colors[0]), new ColorStop(70, colors[1]), new ColorStop(90, colors[2])], stops);
+    }
+
+    [Fact]
+    public void StopsFromInput_Invalid_GivesTheValidationMessage_AndNoStops()
+    {
+        var colors = ColorZones.DefaultStops.Select(s => s.Color).ToArray();
+        Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.",
+            DisplayText.StopsFromInput(["65", "68", "85"], colors, out var stops));
+        Assert.Null(stops);
+        Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.",
+            DisplayText.StopsFromInput(["75", "65", "85"], colors, out _));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["25", "65", "85"], colors, out _));
+        // Not a whole number (empty, text, decimals): the range message, never a NaN that would pass validation.
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["", "75", "85"], colors, out _));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["abc", "75", "85"], colors, out _));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["65.5", "75", "85"], colors, out _));
+        Assert.Equal("Üç renk durağı olmalı.", DisplayText.StopsFromInput(["65", "75"], colors, out _));
+    }
 }

@@ -144,5 +144,64 @@ public static class DisplayText
             : cpu;
     }
 
+    // ---- IŞIK and AYARLAR pages ----
+
+    private const double ScaleMinC = 40;
+    private const double ScaleMaxC = 100;
+    private const double ScaleEdgeGapC = 6;
+
+    public static string EffectLabel(LightEffect effect) => effect switch
+    {
+        LightEffect.TemperatureGauge => "SICAKLIK",
+        LightEffect.Static => "SABİT",
+        LightEffect.Breathing => "NEFES",
+        LightEffect.Off => "KAPALI",
+        _ => effect.ToString().ToUpperInvariant(),
+    };
+
+    public static string ResponseLabel(ResponseSpeed speed) => speed switch
+    {
+        ResponseSpeed.Calm => "SAKİN",
+        ResponseSpeed.Normal => "NORMAL",
+        ResponseSpeed.Fast => "HIZLI",
+        _ => speed.ToString().ToUpperInvariant(),
+    };
+
+    /// <summary>The caption of a colour stop's box: the lowest stop also covers everything below, the highest everything above.</summary>
+    public static string StopLabel(int index) => index switch
+    {
+        0 => "SOĞUK · ALTI",
+        1 => "ILIK",
+        2 => "SICAK · ÜSTÜ",
+        _ => $"DURAK {index + 1}",
+    };
+
+    /// <summary>Where a temperature sits on the 40–100 °C colour bar, 0–1 (clamped).</summary>
+    public static double ScaleFraction(double tempC) => Math.Clamp((tempC - ScaleMinC) / (ScaleMaxC - ScaleMinC), 0, 1);
+
+    /// <summary>The bar's 40°/100° end label is shown unless a stop's label would sit on top of it.</summary>
+    public static bool ShowScaleEdge(double edgeC, IEnumerable<double> stopTemps) =>
+        stopTemps.All(t => Math.Abs(Math.Clamp(t, ScaleMinC, ScaleMaxC) - edgeC) >= ScaleEdgeGapC);
+
+    /// <summary>The colour stops typed into the zone editor's degree boxes (whole degrees; a trailing ° is allowed).
+    /// Returns null and the stops when they pass <see cref="ColorZones.Validate"/>, otherwise its message and no stops.
+    /// A box that is not a whole number gets the range message.</summary>
+    public static string? StopsFromInput(IReadOnlyList<string> temps, IReadOnlyList<Rgb> colors, out List<ColorStop>? stops)
+    {
+        stops = null;
+        if (temps.Count != colors.Count) return ColorZones.Validate(null);
+        var candidate = new List<ColorStop>(temps.Count);
+        for (int i = 0; i < temps.Count; i++)
+        {
+            string text = (temps[i] ?? "").Trim().TrimEnd('°').Trim();
+            if (!int.TryParse(text, NumberStyles.Integer, Invariant, out int t)) return "Sıcaklıklar 30–100 °C arasında olmalı.";
+            candidate.Add(new ColorStop(t, colors[i]));
+        }
+
+        if (ColorZones.Validate(candidate) is { } error) return error;
+        stops = candidate;
+        return null;
+    }
+
     private static string Num(double value) => double.IsFinite(value) ? value.ToString("0", Invariant) : None;
 }

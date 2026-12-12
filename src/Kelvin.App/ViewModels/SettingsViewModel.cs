@@ -3,6 +3,7 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Kelvin.App.Services;
+using Kelvin.Core.Display;
 using Kelvin.Core.Engine;
 using Kelvin.Core.Settings;
 
@@ -23,9 +24,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         _dispatcher = dispatcher;
         RestoreLightsCommand = new RelayCommand(RestoreLights);
         Version = ReadVersion();
+        foreach (var speed in Enum.GetValues<ResponseSpeed>())
+            ResponseChoices.Add(new ModeChoice((int)speed, DisplayText.ResponseLabel(speed), () => SetResponse(speed)));
     }
 
     public IRelayCommand RestoreLightsCommand { get; }
+
+    /// <summary>TEPKİ: Sakin / Normal / Hızlı (fan EMA time constant; the engine reads it every tick).</summary>
+    public List<ModeChoice> ResponseChoices { get; } = [];
     public string Version { get; }
     public bool StartupIdle => !StartupBusy;
 
@@ -48,6 +54,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _syncingTray = true;
         MinimizeToTray = _host.Settings.MinimizeToTray;
         _syncingTray = false;
+        ShowResponse(_host.Settings.Response);
 
         RgbAvailable = _host.Latest?.RgbAvailable ?? false;
         _ = LoadStartupAsync();
@@ -115,6 +122,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_syncingTray) return;
         _host.Mutate(s => s.MinimizeToTray = value, reapply: false);
+    }
+
+    // ---- response ----
+
+    private void ShowResponse(ResponseSpeed speed)
+    {
+        foreach (var choice in ResponseChoices) choice.IsActive = choice.Value == (int)speed;
+    }
+
+    private void SetResponse(ResponseSpeed speed)
+    {
+        ShowResponse(speed);
+        _host.Mutate(s => s.Response = speed, reapply: false);
     }
 
     // ---- lights ----

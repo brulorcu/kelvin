@@ -39,11 +39,36 @@ public partial class LightingPage : Page
         Unloaded += (_, _) => _viewModel.Detach();
     }
 
+    /// <summary>Enter commits a degree or hex box (they otherwise commit on focus loss).</summary>
     private void HexBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || sender is not TextBox box) return;
         BindingOperations.GetBindingExpression(box, TextBox.TextProperty)?.UpdateSource();
-        Keyboard.ClearFocus();
+        box.SelectAll();
+        e.Handled = true;
+    }
+
+    /// <summary>Degree boxes take digits only; anything else is never typed in.</summary>
+    private void Degree_PreviewTextInput(object sender, TextCompositionEventArgs e) =>
+        e.Handled = !e.Text.All(char.IsAsciiDigit);
+
+    /// <summary>The picker opens with the hex box focused, so the keyboard can type a code or Tab to the swatches.</summary>
+    private void Picker_Opened(object? sender, EventArgs e)
+    {
+        if (sender is not Popup { Child: Border { Child: Panel panel } }) return;
+        if (panel.Children.OfType<TextBox>().FirstOrDefault() is { } hex)
+        {
+            hex.Focus();
+            hex.SelectAll();
+        }
+    }
+
+    /// <summary>Escape closes the picker and returns focus to its colour square.</summary>
+    private void Picker_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || sender is not FrameworkElement { Parent: Popup popup }) return;
+        popup.SetCurrentValue(Popup.IsOpenProperty, false);
+        (popup.PlacementTarget as UIElement)?.Focus();
         e.Handled = true;
     }
 }
