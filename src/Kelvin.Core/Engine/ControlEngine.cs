@@ -280,17 +280,17 @@ public sealed class ControlEngine
 
         if (GaugeColor(settings, cpu) is not Rgb color) return true; // invalid color stops: leave the light as is
 
-        bool changed = _lastSentColor is not Rgb last
-            || TemperatureColorScale.ShouldSend(last, color, LightingTiming.MinHueDelta);
-        if (!changed || _secondsSinceLightSend < LightingTiming.MinIntervalSeconds) return true;
+        if (_lastSentColor == color) return true;
 
         return SendGauge(color, light.Brightness);
     }
 
     private static Rgb? GaugeColor(AppSettings settings, double cpuAvg)
     {
-        try { return new TemperatureColorScale(settings.ColorStops).Evaluate(cpuAvg); }
-        catch { return null; }
+        // TODO Task 8: replaced by the light EMA, a ZoneTracker owned by the engine and ColorFade.
+        if (ColorZones.Validate(settings.ColorStops) is not null) return null;
+        var zones = new ColorZones(settings.ColorStops);
+        return zones.ColorOf(zones.ZoneOf(cpuAvg));
     }
 
     private bool SendGauge(Rgb color, int brightness)

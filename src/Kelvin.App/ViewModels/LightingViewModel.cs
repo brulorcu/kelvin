@@ -298,7 +298,7 @@ public sealed partial class LightingViewModel : ObservableObject
 
     private void ResetStops()
     {
-        var defaults = TemperatureColorScale.Default.ToList();
+        var defaults = ColorZones.DefaultStops.ToList();
         _host.Mutate(s => s.ColorStops = defaults.ToList(), reapplyProfile: true);
         Stops.Clear();
         foreach (var stop in defaults) Stops.Add(NewRow(stop));

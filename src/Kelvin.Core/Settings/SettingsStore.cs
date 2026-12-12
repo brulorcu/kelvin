@@ -91,7 +91,7 @@ public sealed class SettingsStore
         s.Light = s.Light with { Brightness = Math.Clamp(s.Light.Brightness, 0, 10) };
 
         if (s.ColorStops is null || s.ColorStops.Count == 0)
-            s.ColorStops = TemperatureColorScale.Default.ToList();
+            s.ColorStops = ColorZones.DefaultStops.ToList();
 
         return s;
     }

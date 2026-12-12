@@ -183,7 +183,7 @@ public sealed class SettingsTests : IDisposable
 
         var l = new SettingsStore(FilePath).Load();
 
-        Assert.Equal(TemperatureColorScale.Default, l.ColorStops);
+        Assert.Equal(ColorZones.DefaultStops, l.ColorStops);
         Assert.Equal(3, l.FanModes.Count);
     }
 

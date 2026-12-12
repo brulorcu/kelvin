@@ -12,7 +12,7 @@ public sealed class AppSettings
     public Dictionary<FanMode, FanModeCurves> FanModes { get; set; } = BuiltInFanModes.CreateAll();
     public int PumpPercent { get; set; } = 100;
     public LightSettings Light { get; set; } = new();
-    public List<ColorStop> ColorStops { get; set; } = TemperatureColorScale.Default.ToList();
+    public List<ColorStop> ColorStops { get; set; } = ColorZones.DefaultStops.ToList();
 
     /// <summary>Saved header-to-role wiring; null means nothing has been saved yet.</summary>
     public Dictionary<string, ChannelRole>? ChannelAssignments { get; set; }
