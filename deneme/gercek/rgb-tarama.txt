@@ -1,0 +1,1 @@
+2026-12-04T00:11:36 Tarama tamamlandi (30 adim, 8 derece/sn); yedek geri yuklendi. Cihaz kullanilabilir: True.

@@ -1,0 +1,8 @@
+™nce: CPU Fan=2339 Pump Fan=870 System Fan #1=907 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0
+%60 (1s): CPU Fan=2339 Pump Fan=1045 System Fan #1=912 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0
+%60 (2s): CPU Fan=2330 Pump Fan=1218 System Fan #1=911 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0
+%60 (3s): CPU Fan=2330 Pump Fan=1275 System Fan #1=907 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0
+%60 (4s): CPU Fan=2339 Pump Fan=1279 System Fan #1=900 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0
+%60 (5s): CPU Fan=2330 Pump Fan=1280 System Fan #1=907 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0
+%60 (6s): CPU Fan=2330 Pump Fan=1284 System Fan #1=911 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0
+BIOS'a geri verildi: CPU Fan=2334 Pump Fan=1410 System Fan #1=902 System Fan #2=0 System Fan #3=0 System Fan #4=0 System Fan #5=0 System Fan #6=0

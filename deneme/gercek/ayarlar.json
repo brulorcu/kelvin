@@ -1,0 +1,228 @@
+{
+  "Profiles": [
+    {
+      "Name": "Sessiz",
+      "IsBuiltIn": true,
+      "Curves": {
+        "CPU Fan": {
+          "Points": [
+            {
+              "TempC": 50,
+              "Percent": 20
+            },
+            {
+              "TempC": 70,
+              "Percent": 30
+            },
+            {
+              "TempC": 80,
+              "Percent": 50
+            },
+            {
+              "TempC": 87,
+              "Percent": 80
+            },
+            {
+              "TempC": 92,
+              "Percent": 100
+            }
+          ]
+        },
+        "System Fan #1": {
+          "Points": [
+            {
+              "TempC": 50,
+              "Percent": 20
+            },
+            {
+              "TempC": 70,
+              "Percent": 30
+            },
+            {
+              "TempC": 80,
+              "Percent": 55
+            },
+            {
+              "TempC": 90,
+              "Percent": 100
+            }
+          ]
+        }
+      },
+      "PumpPercent": 100,
+      "PowerMode": "Efficiency",
+      "Light": {
+        "Effect": "TemperatureGauge",
+        "Color": {
+          "R": 0,
+          "G": 120,
+          "B": 255,
+          "Hue": 211.76470588235293
+        },
+        "Brightness": 10
+      }
+    },
+    {
+      "Name": "Dengeli",
+      "IsBuiltIn": true,
+      "Curves": {
+        "CPU Fan": {
+          "Points": [
+            {
+              "TempC": 50,
+              "Percent": 25
+            },
+            {
+              "TempC": 65,
+              "Percent": 35
+            },
+            {
+              "TempC": 75,
+              "Percent": 55
+            },
+            {
+              "TempC": 85,
+              "Percent": 80
+            },
+            {
+              "TempC": 90,
+              "Percent": 100
+            }
+          ]
+        },
+        "System Fan #1": {
+          "Points": [
+            {
+              "TempC": 50,
+              "Percent": 30
+            },
+            {
+              "TempC": 65,
+              "Percent": 40
+            },
+            {
+              "TempC": 75,
+              "Percent": 60
+            },
+            {
+              "TempC": 85,
+              "Percent": 100
+            }
+          ]
+        }
+      },
+      "PumpPercent": 100,
+      "PowerMode": "Balanced",
+      "Light": {
+        "Effect": "TemperatureGauge",
+        "Color": {
+          "R": 0,
+          "G": 120,
+          "B": 255,
+          "Hue": 211.76470588235293
+        },
+        "Brightness": 10
+      }
+    },
+    {
+      "Name": "Performans",
+      "IsBuiltIn": true,
+      "Curves": {
+        "CPU Fan": {
+          "Points": [
+            {
+              "TempC": 45,
+              "Percent": 35
+            },
+            {
+              "TempC": 60,
+              "Percent": 50
+            },
+            {
+              "TempC": 70,
+              "Percent": 70
+            },
+            {
+              "TempC": 80,
+              "Percent": 90
+            },
+            {
+              "TempC": 85,
+              "Percent": 100
+            }
+          ]
+        },
+        "System Fan #1": {
+          "Points": [
+            {
+              "TempC": 45,
+              "Percent": 40
+            },
+            {
+              "TempC": 60,
+              "Percent": 55
+            },
+            {
+              "TempC": 70,
+              "Percent": 75
+            },
+            {
+              "TempC": 80,
+              "Percent": 100
+            }
+          ]
+        }
+      },
+      "PumpPercent": 100,
+      "PowerMode": "Performance",
+      "Light": {
+        "Effect": "TemperatureGauge",
+        "Color": {
+          "R": 0,
+          "G": 120,
+          "B": 255,
+          "Hue": 211.76470588235293
+        },
+        "Brightness": 10
+      }
+    }
+  ],
+  "ActiveProfile": "Sessiz",
+  "ColorStops": [
+    {
+      "TempC": 55,
+      "Color": {
+        "R": 0,
+        "G": 0,
+        "B": 255,
+        "Hue": 240
+      }
+    },
+    {
+      "TempC": 70,
+      "Color": {
+        "R": 255,
+        "G": 180,
+        "B": 0,
+        "Hue": 42.352941176470594
+      }
+    },
+    {
+      "TempC": 85,
+      "Color": {
+        "R": 255,
+        "G": 0,
+        "B": 0,
+        "Hue": 0
+      }
+    }
+  ],
+  "ChannelNames": {
+    "CPU Fan": "Radyat\u00F6r Fanlar\u0131",
+    "Pump Fan": "Pompa",
+    "System Fan #1": "Kasa Fanlar\u0131"
+  },
+  "CaseFanSource": "MaxCpuGpu",
+  "StartWithWindows": true,
+  "MinimizeToTray": true
+}

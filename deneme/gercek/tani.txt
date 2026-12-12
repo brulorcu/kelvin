@@ -1,0 +1,23 @@
+Kelvin tani - 2026-12-04 00:12:20
+
+CPU sicakligi (C): 54,9
+GPU sicakligi (C): 40
+CPU yuku (%):      4,2
+GPU yuku (%):      4
+
+Kanallar (8): CPU Fan, Pump Fan, System Fan #1, System Fan #2, System Fan #3, System Fan #4, System Fan #5, System Fan #6
+
+Kasa/radyator/pompa fanlari:
+  CPU Fan          devir=1005 rpm  hiz=40 %
+  Pump Fan         devir=3858 rpm  hiz=100 %
+  System Fan #1    devir=1189 rpm  hiz=60 %
+  System Fan #2    devir=0 rpm  hiz=60 %
+  System Fan #3    devir=0 rpm  hiz=60 %
+  System Fan #4    devir=0 rpm  hiz=100 %
+  System Fan #5    devir=0 rpm  hiz=100 %
+  System Fan #6    devir=0 rpm  hiz=50 %
+GPU fanlari (salt okunur):
+  GPU Fan 1        devir=0 rpm  hiz=0 %
+  GPU Fan 2        devir=0 rpm  hiz=0 %
+
+Guc modu testi: Performans=True, Dengeli=True

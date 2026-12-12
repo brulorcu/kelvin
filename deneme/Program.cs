@@ -10,9 +10,43 @@ switch (mode)
 {
     case "hid": Hid(); break;
     case "sensors": Sensors(); break;
-    case "fantest": FanTest(args.Length > 1 ? args[1] : null); break;
+    case "fantest": FanTest(args.Length > 1 ? args[1] : null, args.Length > 2 && args[2] == "pompa-girisinde-fan-var"); break;
     case "rgbtest": RgbTest(); break;
+    case "kayit": Kayit(args.Length > 1 ? int.Parse(args[1]) : 120, args.Length > 2 ? args[2] : "olcum.csv"); break;
     default: Console.WriteLine("Bilinmeyen mod"); break;
+}
+
+// SALT OKUMA: CPU/GPU sıcaklık + yük sensörlerini ve fan devirlerini saniyede bir CSV'ye yazar.
+static void Kayit(int saniye, string dosya)
+{
+    var pc = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true };
+    pc.Open();
+    try
+    {
+        IEnumerable<IHardware> All(IHardware h) => new[] { h }.Concat(h.SubHardware.SelectMany(All));
+        List<ISensor> Pick()
+        {
+            foreach (var h in pc.Hardware.SelectMany(All)) h.Update();
+            return pc.Hardware.SelectMany(All).SelectMany(h => h.Sensors)
+                .Where(s => (s.Hardware.HardwareType == HardwareType.Cpu && s.SensorType is SensorType.Temperature or SensorType.Load && (s.SensorType == SensorType.Temperature || s.Name == "CPU Total"))
+                         || (s.Hardware.HardwareType is HardwareType.GpuNvidia && s.SensorType == SensorType.Temperature && s.Name == "GPU Core")
+                         || (s.SensorType == SensorType.Fan && s.Name is "CPU Fan" or "Pump Fan" or "System Fan #1"))
+                .ToList();
+        }
+        var sensors = Pick();
+        using var w = new StreamWriter(dosya);
+        w.WriteLine("zaman;" + string.Join(";", sensors.Select(s => $"{s.Hardware.HardwareType}:{s.SensorType}:{s.Name}")));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < saniye; i++)
+        {
+            foreach (var h in pc.Hardware.SelectMany(All)) h.Update();
+            w.WriteLine($"{sw.Elapsed.TotalSeconds:F1};" + string.Join(";", sensors.Select(s => s.Value is float v ? v.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) : "")));
+            w.Flush();
+            Console.Write($"\r{i + 1}/{saniye} sn");
+            Thread.Sleep(1000);
+        }
+    }
+    finally { pc.Close(); }
 }
 
 static void Hid()
@@ -117,13 +151,13 @@ static void Sensors()
     c.Close();
 }
 
-static void FanTest(string? name)
+static void FanTest(string? name, bool pumpHeaderHoldsFans = false)
 {
     var c = Open();
     var controls = All(c.Hardware).SelectMany(h => h.Sensors).Where(s => s.Control != null).ToList();
     var target = controls.FirstOrDefault(s => name != null && s.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
     if (target == null) { Console.WriteLine("Fan adı verin. Kontroller: " + string.Join(", ", controls.Select(x => x.Name))); c.Close(); return; }
-    if (target.Name.Contains("Pump", StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("Pompa test edilmez."); c.Close(); return; }
+    if (target.Name.Contains("Pump", StringComparison.OrdinalIgnoreCase) && !pumpHeaderHoldsFans) { Console.WriteLine("Pompa test edilmez."); c.Close(); return; }
 
     var rpm = () => { c.Accept(new Updater()); return target.Hardware.Sensors.Where(s => s.SensorType == SensorType.Fan).Select(s => $"{s.Name}={s.Value:0}").ToArray(); };
     try
