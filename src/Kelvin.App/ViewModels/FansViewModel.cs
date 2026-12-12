@@ -9,79 +9,48 @@ using Kelvin.Core.Settings;
 
 namespace Kelvin.App.ViewModels;
 
-/// <summary>One fan channel card. The name is editable; empty text restores the default name.</summary>
+/// <summary>One fan channel card. Its name comes from its role.</summary>
 public sealed partial class ChannelCard : ObservableObject
 {
-    private readonly Action<string, string> _rename;
-    private readonly Action<string> _select;
-    private string _name;
-
-    public ChannelCard(string id, ChannelRole role, string name, Action<string, string> rename, Action<string> select)
+    public ChannelCard(string id, Action<string> select)
     {
         Id = id;
-        Role = role;
-        _name = EngineName = name;
-        _rename = rename;
-        _select = select;
-        SelectCommand = new RelayCommand(() => _select(Id));
+        SelectCommand = new RelayCommand(() => select(Id));
     }
 
     public string Id { get; }
-    public ChannelRole Role { get; }
-    public bool IsPump => Role == ChannelRole.Pump;
-    public bool HasCurve => Role != ChannelRole.Pump;
     public IRelayCommand SelectCommand { get; }
+    public bool HasCurve => Role is ChannelRole.Radiator or ChannelRole.Case;
 
-    /// <summary>Last name reported by the engine; used to avoid overwriting text the user is typing.</summary>
-    public string EngineName { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPump), nameof(HasCurve))]
+    private ChannelRole _role;
 
-    public string Name
-    {
-        get => _name;
-        set
-        {
-            value = (value ?? "").Trim();
-            if (value == _name) return;
-            if (value.Length == 0)
-            {
-                // Entry will be removed; show the old name until the engine reports the default.
-                OnPropertyChanged();
-            }
-            else
-            {
-                _name = value;
-                OnPropertyChanged();
-            }
-            _rename(Id, value);
-        }
-    }
+    public bool IsPump => Role == ChannelRole.Pump;
 
+    [ObservableProperty] private string _name = "";
     [ObservableProperty] private string _rpm = "—";
     [ObservableProperty] private string _target = "";
     [ObservableProperty] private bool _isSelected;
 
     public void Update(ChannelState state)
     {
-        if (state.DisplayName != EngineName)
-        {
-            EngineName = state.DisplayName;
-            _name = state.DisplayName;
-            OnPropertyChanged(nameof(Name));
-        }
+        Role = state.Role;
+        Name = state.DisplayName;
         Rpm = state.Rpm is double r ? $"{r:0} RPM" : "—";
         Target = $"hedef %{state.TargetPercent:0}";
     }
 }
 
-/// <summary>Fans page state. Reads <see cref="EngineHost.Latest"/>/<see cref="EngineHost.Updated"/>; every change goes through <see cref="EngineHost.Mutate"/>.</summary>
+/// <summary>Fans page state: the curves of the current fan mode. Reads <see cref="EngineHost.Latest"/>/<see cref="EngineHost.Updated"/>;
+/// every change goes through <see cref="EngineHost"/>.</summary>
 public sealed partial class FansViewModel : ObservableObject
 {
-    private const string CaseTemplateChannel = "System Fan #1";
-
     private readonly EngineHost _host;
     private readonly Dispatcher _dispatcher;
     private bool _attached;
-    private string? _loadedProfile;
+    private FanMode? _loadedMode;
+    private ChannelRole? _selectedRole;
     private bool _syncingPump;
     private bool _syncingSource;
 
@@ -96,7 +65,7 @@ public sealed partial class FansViewModel : ObservableObject
     public IRelayCommand ResetCommand { get; }
 
     [ObservableProperty] private string _profileTitle = "";
-    [ObservableProperty] private bool _canReset;
+    [ObservableProperty] private bool _canReset = true;
     [ObservableProperty] private string? _selectedId;
     [ObservableProperty] private string _selectedTitle = "";
     [ObservableProperty] private FanCurve? _curve;
@@ -112,7 +81,7 @@ public sealed partial class FansViewModel : ObservableObject
         if (_attached) return;
         _attached = true;
         _host.Updated += OnUpdated;
-        SyncProfile(_host.Latest?.ActiveProfile ?? _host.Settings.ActiveProfile);
+        SyncMode(_host.Latest?.FanMode ?? _host.Settings.FanMode);
         if (_host.Latest is { } latest) Apply(latest);
     }
 
@@ -131,7 +100,7 @@ public sealed partial class FansViewModel : ObservableObject
 
     internal void Apply(EngineState state)
     {
-        SyncProfile(state.ActiveProfile);
+        SyncMode(state.FanMode);
 
         var managed = state.Channels.Where(c => c.Managed).ToList();
         for (int i = Channels.Count - 1; i >= 0; i--)
@@ -141,77 +110,80 @@ public sealed partial class FansViewModel : ObservableObject
             var card = Channels.FirstOrDefault(x => x.Id == c.Id);
             if (card == null)
             {
-                card = new ChannelCard(c.Id, c.Role, c.DisplayName, Rename, Select);
+                card = new ChannelCard(c.Id, Select);
                 Channels.Add(card);
             }
             card.Update(c);
         }
 
-        if (SelectedId == null || Channels.All(c => c.Id != SelectedId || !c.HasCurve))
+        var selected = Channels.FirstOrDefault(c => c.Id == SelectedId);
+        if (selected is not { HasCurve: true })
         {
             var first = Channels.FirstOrDefault(c => c.HasCurve);
             if (first != null) Select(first.Id); else ClearSelection();
         }
+        else if (selected.Role != _selectedRole)
+        {
+            Select(selected.Id); // the header's role changed: its curve changes with it
+        }
         else
         {
-            var card = Channels.First(c => c.Id == SelectedId);
-            SelectedTitle = $"Eğri: {card.Name}";
+            SelectedTitle = $"Eğri: {selected.Name}";
         }
 
-        CurrentTemp = TempFor(state, SelectedId);
+        CurrentTemp = TempFor(state, _selectedRole);
     }
 
-    private double? TempFor(EngineState state, string? id)
+    private double? TempFor(EngineState state, ChannelRole? role) => role switch
     {
-        if (id == null) return null;
-        return ChannelRoles.RoleOf(id) switch
-        {
-            ChannelRole.Radiator => state.CpuAvgC,
-            ChannelRole.Case when _host.Settings.CaseFanSource == CaseFanSource.CpuOnly => state.CpuAvgC,
-            ChannelRole.Case => state.CpuAvgC is double c && state.GpuAvgC is double g ? Math.Max(c, g) : state.CpuAvgC ?? state.GpuAvgC,
-            _ => null,
-        };
-    }
+        ChannelRole.Radiator => state.CpuFanC,
+        ChannelRole.Case when _host.Settings.CaseFanSource == CaseFanSource.CpuOnly => state.CpuFanC,
+        ChannelRole.Case => state.CpuFanC is double c && state.GpuFanC is double g ? Math.Max(c, g) : state.CpuFanC ?? state.GpuFanC,
+        _ => null,
+    };
 
-    /// <summary>Reloads profile-dependent state when the active profile changes.</summary>
-    private void SyncProfile(string name)
+    /// <summary>Reloads mode-dependent state when the fan mode changes.</summary>
+    private void SyncMode(FanMode mode)
     {
-        if (name == _loadedProfile) return;
-        _loadedProfile = name;
-        var profile = FindProfile(name);
-        ProfileTitle = $"Düzenlenen profil: {name}";
-        CanReset = profile?.IsBuiltIn == true;
-        SetPumpFlags(profile?.PumpPercent ?? 100);
+        if (mode == _loadedMode) return;
+        _loadedMode = mode;
+        ProfileTitle = $"Düzenlenen fan sesi: {FanModes.DisplayName(mode)}";
+        SetPumpFlags(_host.Settings.PumpPercent);
         SetSource(_host.Settings.CaseFanSource);
-        if (SelectedId != null) Curve = LoadCurve(SelectedId, profile);
+        if (_selectedRole is ChannelRole role) Curve = LoadCurve(role, mode);
     }
 
-    private Profile? FindProfile(string name) => _host.Settings.Profiles.FirstOrDefault(p => p.Name == name);
-
-    private FanCurve LoadCurve(string id, Profile? profile)
+    private FanCurve LoadCurve(ChannelRole role, FanMode mode)
     {
-        var curves = profile?.Curves;
-        var curve = curves?.GetValueOrDefault(id)
-                    ?? curves?.GetValueOrDefault(CaseTemplateChannel)
-                    ?? BuiltInProfiles.Default(BuiltInProfiles.Balanced).Curves[CaseTemplateChannel];
+        var curves = _host.Settings.FanModes.GetValueOrDefault(mode);
+        var curve = role == ChannelRole.Case ? curves?.Case : curves?.Radiator;
+        if (curve?.Points is not { Count: > 0 })
+        {
+            var defaults = BuiltInFanModes.Default(mode);
+            curve = role == ChannelRole.Case ? defaults.Case : defaults.Radiator;
+        }
         return new FanCurve(curve.Points.ToList());
     }
 
     private void Select(string id)
     {
-        if (Channels.FirstOrDefault(c => c.Id == id) is not { HasCurve: true }) return; // pump has no curve
+        if (Channels.FirstOrDefault(c => c.Id == id) is not { HasCurve: true } card) return; // pump and empty have no curve
         SelectedId = id;
-        MinPercent = ChannelRoles.MinPercent(id);
+        _selectedRole = card.Role;
+        MinPercent = ChannelRoles.MinPercent(card.Role);
         HasSelection = true;
-        Curve = LoadCurve(id, FindProfile(_loadedProfile ?? _host.Settings.ActiveProfile));
+        Curve = LoadCurve(card.Role, CurrentMode);
         foreach (var c in Channels) c.IsSelected = c.Id == id;
-        SelectedTitle = $"Eğri: {Channels.FirstOrDefault(c => c.Id == id)?.Name ?? id}";
-        if (_host.Latest is { } latest) CurrentTemp = TempFor(latest, id);
+        SelectedTitle = $"Eğri: {card.Name}";
+        if (_host.Latest is { } latest) CurrentTemp = TempFor(latest, card.Role);
     }
+
+    private FanMode CurrentMode => _loadedMode ?? _host.Settings.FanMode;
 
     private void ClearSelection()
     {
         SelectedId = null;
+        _selectedRole = null;
         HasSelection = false;
         Curve = null;
         CurrentTemp = null;
@@ -219,22 +191,17 @@ public sealed partial class FansViewModel : ObservableObject
 
     public void OnCurveCommitted(FanCurve curve)
     {
-        if (SelectedId is not { } id || ChannelRoles.RoleOf(id) == ChannelRole.Pump) return;
+        if (_selectedRole is not ChannelRole role) return;
         Curve = curve;
-        var name = _loadedProfile ?? _host.Settings.ActiveProfile;
+        var mode = CurrentMode;
+        var copy = new FanCurve(curve.Points.ToList());
         _host.Mutate(s =>
         {
-            var profile = s.Profiles.FirstOrDefault(p => p.Name == name);
-            if (profile != null) profile.Curves[id] = new FanCurve(curve.Points.ToList());
-        }, reapplyProfile: false);
+            if (!s.FanModes.TryGetValue(mode, out var curves)) s.FanModes[mode] = curves = BuiltInFanModes.Default(mode);
+            if (role == ChannelRole.Case) curves.Case = copy;
+            else curves.Radiator = copy;
+        }, reapply: false);
     }
-
-    private void Rename(string id, string name) =>
-        _host.Mutate(s =>
-        {
-            if (name.Length == 0) s.ChannelNames.Remove(id);
-            else s.ChannelNames[id] = name;
-        }, reapplyProfile: false);
 
     private void SetPumpFlags(int percent)
     {
@@ -247,15 +214,7 @@ public sealed partial class FansViewModel : ObservableObject
     partial void OnIsPump80Changed(bool value) { if (value && !_syncingPump) SetPump(80); }
     partial void OnIsPump100Changed(bool value) { if (value && !_syncingPump) SetPump(100); }
 
-    private void SetPump(int percent)
-    {
-        var name = _loadedProfile ?? _host.Settings.ActiveProfile;
-        _host.Mutate(s =>
-        {
-            var profile = s.Profiles.FirstOrDefault(p => p.Name == name);
-            if (profile != null) profile.PumpPercent = percent;
-        }, reapplyProfile: false);
-    }
+    private void SetPump(int percent) => _host.Mutate(s => s.PumpPercent = percent, reapply: false);
 
     private void SetSource(CaseFanSource source)
     {
@@ -268,26 +227,18 @@ public sealed partial class FansViewModel : ObservableObject
     {
         if (_syncingSource) return;
         var source = value == 1 ? CaseFanSource.CpuOnly : CaseFanSource.MaxCpuGpu;
-        _host.Mutate(s => s.CaseFanSource = source, reapplyProfile: false);
+        _host.Mutate(s => s.CaseFanSource = source, reapply: false);
     }
 
     private void Reset()
     {
-        var name = _loadedProfile ?? _host.Settings.ActiveProfile;
-        if (!CanReset) return;
-        var defaults = BuiltInProfiles.Default(name);
-        _host.Mutate(s =>
+        var mode = CurrentMode;
+        _host.ResetFanMode(mode);
+        // Reflect immediately; the loop thread stores the same defaults.
+        if (_selectedRole is ChannelRole role)
         {
-            var profile = s.Profiles.FirstOrDefault(p => p.Name == name);
-            if (profile == null) return;
-            profile.Curves = defaults.Curves;
-            profile.PumpPercent = defaults.PumpPercent;
-            profile.PowerMode = defaults.PowerMode;
-            profile.Light = defaults.Light;
-        }, reapplyProfile: true);
-
-        // Reflect immediately; the engine applies the same defaults on its thread.
-        SetPumpFlags(defaults.PumpPercent);
-        if (SelectedId is { } id) Curve = LoadCurve(id, defaults);
+            var defaults = BuiltInFanModes.Default(mode);
+            Curve = new FanCurve((role == ChannelRole.Case ? defaults.Case : defaults.Radiator).Points.ToList());
+        }
     }
 }

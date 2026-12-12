@@ -1,6 +1,6 @@
 ﻿; Kelvin kurulum betiği (Inno Setup 6). Derleme: installer\build.ps1
 #define AppName "Kelvin"
-#define AppVersion "1.0.0"
+#define AppVersion "2.0.0"
 #define PublishDir "..\src\Kelvin.App\bin\publish\win-x64"
 
 [Setup]
@@ -38,7 +38,7 @@ Name: "{autoprograms}\Kelvin"; Filename: "{app}\Kelvin.exe"
 Name: "{autodesktop}\Kelvin"; Filename: "{app}\Kelvin.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Kelvin.exe"; Parameters: "--baslangic-ac"; Flags: runhidden waituntilterminated; StatusMsg: "Başlangıç görevi oluşturuluyor..."
+Filename: "{app}\Kelvin.exe"; Parameters: "--baslangic-kapat"; Flags: runhidden waituntilterminated; StatusMsg: "Eski başlangıç görevi kaldırılıyor..."
 Filename: "{app}\Kelvin.exe"; Description: "Kelvin'i başlat"; Flags: postinstall nowait skipifsilent shellexec
 
 [UninstallRun]

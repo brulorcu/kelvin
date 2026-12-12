@@ -121,12 +121,9 @@ public sealed partial class StopRow : ObservableObject
 /// <summary>Lighting page state. Reads <see cref="EngineHost.Latest"/>/<see cref="EngineHost.Updated"/>; every change goes through <see cref="EngineHost.Mutate"/>.</summary>
 public sealed partial class LightingViewModel : ObservableObject
 {
-    private const double MinTemp = 20, MaxTemp = 100;
-
     private readonly EngineHost _host;
     private readonly Dispatcher _dispatcher;
     private bool _attached;
-    private string? _loadedProfile;
     private bool _syncing;
     private Rgb _color = new(0, 120, 255);
 
@@ -144,7 +141,6 @@ public sealed partial class LightingViewModel : ObservableObject
     public IRelayCommand<Swatch> PickCommand { get; }
     public IRelayCommand ResetStopsCommand { get; }
 
-    [ObservableProperty] private string _profileTitle = "";
     [ObservableProperty] private int _effectIndex;
     [ObservableProperty] private bool _showColor;
     [ObservableProperty] private string _colorHex = "#0078FF";
@@ -159,7 +155,7 @@ public sealed partial class LightingViewModel : ObservableObject
         _attached = true;
         _host.Updated += OnUpdated;
         LoadStops();
-        SyncProfile(_host.Latest?.ActiveProfile ?? _host.Settings.ActiveProfile);
+        LoadLight();
         if (_host.Latest is { } latest) Apply(latest);
         else UpdatePreview(null);
     }
@@ -179,7 +175,6 @@ public sealed partial class LightingViewModel : ObservableObject
 
     internal void Apply(EngineState state)
     {
-        SyncProfile(state.ActiveProfile);
         RgbMissing = !state.RgbAvailable;
         UpdatePreview(state.LightColor);
     }
@@ -191,15 +186,9 @@ public sealed partial class LightingViewModel : ObservableObject
         PreviewBrush = shown is Rgb c ? Swatch.ToBrush(c) : null;
     }
 
-    /// <summary>Reloads profile-dependent state when the active profile changes.</summary>
-    private void SyncProfile(string name)
+    private void LoadLight()
     {
-        if (name == _loadedProfile) return;
-        var profiles = _host.TryProfilesSnapshot();
-        if (profiles == null) return; // list changing on the loop thread; retry next tick
-        _loadedProfile = name;
-        ProfileTitle = $"Düzenlenen profil: {name}";
-        var light = profiles.FirstOrDefault(p => p.Name == name)?.Light ?? new LightSettings();
+        var light = _host.Settings.Light;
         _syncing = true;
         EffectIndex = (int)light.Effect;
         ShowColor = light.Effect is LightEffect.Static or LightEffect.Breathing;
@@ -249,15 +238,8 @@ public sealed partial class LightingViewModel : ObservableObject
         EditLight(l => l with { Brightness = value });
     }
 
-    private void EditLight(Func<LightSettings, LightSettings> change)
-    {
-        var name = _loadedProfile ?? _host.Settings.ActiveProfile;
-        _host.Mutate(s =>
-        {
-            var profile = s.Profiles.FirstOrDefault(p => p.Name == name);
-            if (profile != null) profile.Light = change(profile.Light);
-        }, reapplyProfile: true);
-    }
+    private void EditLight(Func<LightSettings, LightSettings> change) =>
+        _host.Mutate(s => s.Light = change(s.Light), reapply: true);
 
     // ---- temperature gauge thresholds (global) ----
 
@@ -279,11 +261,9 @@ public sealed partial class LightingViewModel : ObservableObject
     {
         if (value is not double v || double.IsNaN(v)) return false;
         v = Math.Round(v);
-        if (v < MinTemp || v > MaxTemp) return false;
-        int i = Stops.IndexOf(row);
-        if (i < 0) return false;
-        if (i > 0 && v <= Stops[i - 1].ToStop().TempC) return false;
-        if (i < Stops.Count - 1 && v >= Stops[i + 1].ToStop().TempC) return false;
+        if (!Stops.Contains(row)) return false;
+        var candidate = Stops.Select(r => r == row ? r.ToStop() with { TempC = v } : r.ToStop()).ToList();
+        if (ColorZones.Validate(candidate) is not null) return false; // 3 stops, increasing, 5 °C apart, 30–100 °C
 
         // Commit after the row stores the new value.
         _dispatcher.BeginInvoke(CommitStops);
@@ -293,13 +273,13 @@ public sealed partial class LightingViewModel : ObservableObject
     private void CommitStops()
     {
         var snapshot = Stops.Select(r => r.ToStop()).ToList();
-        _host.Mutate(s => s.ColorStops = snapshot, reapplyProfile: true);
+        _host.Mutate(s => s.ColorStops = snapshot, reapply: true);
     }
 
     private void ResetStops()
     {
         var defaults = ColorZones.DefaultStops.ToList();
-        _host.Mutate(s => s.ColorStops = defaults.ToList(), reapplyProfile: true);
+        _host.Mutate(s => s.ColorStops = defaults.ToList(), reapply: true);
         Stops.Clear();
         foreach (var stop in defaults) Stops.Add(NewRow(stop));
     }

@@ -37,7 +37,7 @@
                         Severity="Warning" IsClosable="False" Margin="0,0,0,12"
                         IsOpen="{Binding RgbMissing, Mode=OneWay}" />
 
-            <TextBlock Text="{Binding ProfileTitle}" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12" />
+            <TextBlock Text="Aydınlatma" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12" />
 
             <ui:Card Padding="16" Margin="0,0,0,12">
                 <StackPanel>
@@ -113,7 +113,7 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <ui:NumberBox Value="{Binding Temp, Mode=TwoWay}" Minimum="20" Maximum="100"
+                                    <ui:NumberBox Value="{Binding Temp, Mode=TwoWay}" Minimum="30" Maximum="100"
                                                   SmallChange="1" MaxDecimalPlaces="0" VerticalAlignment="Top"
                                                   PlaceholderText="°C" />
                                     <Ellipse Grid.Column="1" Width="26" Height="26" Margin="12,3,12,0" VerticalAlignment="Top"

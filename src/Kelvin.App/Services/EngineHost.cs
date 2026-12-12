@@ -63,13 +63,6 @@ public sealed class EngineHost
     /// <summary>Live settings object for read-only display. UI must change it only through <see cref="Mutate"/>.</summary>
     public AppSettings Settings => _settings;
 
-    /// <summary>Copy of the profile list for UI reads; null when the loop thread changed it mid-copy (skip this tick).</summary>
-    public List<Profile>? TryProfilesSnapshot()
-    {
-        try { return _settings.Profiles.ToList(); }
-        catch (InvalidOperationException) { return null; }
-    }
-
     /// <summary>MSI services found running at start (empty when none or unknown).</summary>
     public IReadOnlyList<string> MsiConflicts { get; private set; } = [];
 
@@ -85,19 +78,32 @@ public sealed class EngineHost
         }
     }
 
-    public void ApplyProfile(string name) =>
-        Mutate(s =>
-        {
-            if (s.Profiles.Any(p => p.Name == name)) s.ActiveProfile = name;
-        }, reapplyProfile: true);
+    /// <summary>"Fan sesi": the curves the fans follow. Read live by the engine on its next tick.</summary>
+    public void SetFanMode(FanMode mode) => Mutate(s => s.FanMode = mode, reapply: false);
 
-    /// <summary>Runs <paramref name="change"/> on the loop thread, optionally re-applies the active profile, and marks settings dirty (saved by the debounce).</summary>
-    public void Mutate(Action<AppSettings> change, bool reapplyProfile)
+    /// <summary>"Güç": the Windows power mode, applied at once.</summary>
+    public void SetPowerMode(PowerMode mode) => Mutate(s => s.PowerMode = mode, reapply: true);
+
+    /// <summary>"Varsayılana dön": the built-in curves of <paramref name="mode"/>.</summary>
+    public void ResetFanMode(FanMode mode) => Mutate(s => s.FanModes[mode] = BuiltInFanModes.Default(mode), reapply: false);
+
+    /// <summary>"Doğru, kaydet": saves the proposed wiring. The engine raises SettingsChanged when it saved.</summary>
+    public void ConfirmWiring() => Enqueue(() => _engine?.ConfirmWiring());
+
+    /// <summary>"Elle düzelt": saves one header's role if the last probe allows it.</summary>
+    public void SetRole(string id, ChannelRole role) => Enqueue(() =>
+    {
+        if (_engine?.TrySetRole(id, role) == false) Log.Write($"{id} rolü {role} yapılamadı (ölçüm buna izin vermiyor).");
+    });
+
+    /// <summary>Runs <paramref name="change"/> on the loop thread, optionally re-applies the settings
+    /// (power mode and light) through the engine, and marks settings dirty (saved by the debounce).</summary>
+    public void Mutate(Action<AppSettings> change, bool reapply)
     {
         Enqueue(() =>
         {
             change(_settings);
-            if (reapplyProfile) _engine?.ApplyActiveProfile();
+            if (reapply) _engine?.ApplySettings();
             MarkDirtyByUser();
         });
     }
@@ -189,12 +195,15 @@ public sealed class EngineHost
 
             rgb = new MysticLightDevice(Path.Combine(_dir, "rgb_yedek.bin"));
             _rgb = rgb;
-            var engine = new ControlEngine(hardware, hardware, rgb, new PowerModeService(), () => _settings);
-            engine.SettingsChanged += () => _settingsDirty = true;
+            var engine = new ControlEngine(hardware, hardware, rgb, new PowerModeService(), () => _settings)
+            {
+                Log = Log.Write, // wiring decisions and every alert raise (once per raise)
+            };
+            engine.SettingsChanged += MarkDirtyByUser; // only on the user's "Doğru, kaydet" / "Elle düzelt"
             engine.Updated += OnEngineUpdated;
             _engine = engine;
 
-            SafeRun(engine.ApplyActiveProfile, "Profil uygulanamadı");
+            SafeRun(engine.ApplySettings, "Ayarlar uygulanamadı");
 
             bool checkedChannels = false;
             var clock = Stopwatch.StartNew();

@@ -48,8 +48,7 @@
                                 <MouseBinding Gesture="LeftClick" Command="{Binding SelectCommand}" />
                             </ui:Card.InputBindings>
                             <StackPanel>
-                                <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}"
-                                         FontWeight="SemiBold" KeyDown="NameBox_KeyDown" />
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
                                 <TextBlock Text="{Binding Rpm}" FontSize="22" Margin="0,8,0,0" />
                                 <TextBlock Text="{Binding Target}" Style="{StaticResource Muted}" />
                                 <StackPanel Margin="0,8,0,0">

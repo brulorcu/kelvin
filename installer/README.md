@@ -22,5 +22,6 @@ Kelvin kaldırılırken çalışan uygulama düzgünce kapatılır (fanlar BIOS'
 
 ## Notlar
 
-- Başlangıç görevi ve kurulum sonunda uygulamanın başlatılması, kurulumu yükseltilmiş olarak çalıştıran hesabın altında yapılır.
-- Yükseltme (üzerine kurulum) başlangıç görevini yeniden etkinleştirir.
+- Kelvin 2.0'dan itibaren Windows ile otomatik başlatma varsayılan olarak kapalıdır. Kurulum başlangıç görevi oluşturmaz; kurulumda ve yükseltmede `--baslangic-kapat` ile 1.0'dan kalan eski görevi siler. Kelvin kapalıyken fanları anakart (BIOS) yönetir.
+- Otomatik başlatma isteyen kullanıcı, uygulamada Ayarlar > "Windows ile başlat" ile açabilir. Yükseltme bu görevi de siler; yükseltmeden sonra yeniden açılması gerekir.
+- Kurulum sonunda uygulamanın başlatılması, kurulumu yükseltilmiş olarak çalıştıran hesabın altında yapılır.

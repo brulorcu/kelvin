@@ -146,6 +146,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { _host?.StopBlocking(); } catch { }
+        try { _window?.DisposeTray(); } catch { } // no ghost icon left in the tray
         _single?.Dispose();
         base.OnExit(e);
     }

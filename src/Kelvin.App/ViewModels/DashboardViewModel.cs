@@ -11,15 +11,18 @@ namespace Kelvin.App.ViewModels;
 
 public sealed record FanRow(string Name, string Rpm, string Target);
 
-public sealed partial class ProfileItem : ObservableObject
+/// <summary>One "Fan sesi" button.</summary>
+public sealed partial class FanModeItem : ObservableObject
 {
-    public ProfileItem(string name, bool isActive, Action<string> apply)
+    public FanModeItem(FanMode mode, bool isActive, Action<FanMode> apply)
     {
-        Name = name;
+        Mode = mode;
+        Name = FanModes.DisplayName(mode);
         _isActive = isActive;
-        ApplyCommand = new RelayCommand(() => apply(name));
+        ApplyCommand = new RelayCommand(() => apply(mode));
     }
 
+    public FanMode Mode { get; }
     public string Name { get; }
     public IRelayCommand ApplyCommand { get; }
 
@@ -42,6 +45,8 @@ public sealed partial class DashboardViewModel : ObservableObject
     {
         _host = host;
         _dispatcher = dispatcher;
+        foreach (var mode in Enum.GetValues<FanMode>())
+            FanModeItems.Add(new FanModeItem(mode, mode == host.Settings.FanMode, host.SetFanMode));
     }
 
     [ObservableProperty] private string _cpuTemp = "—";
@@ -56,7 +61,7 @@ public sealed partial class DashboardViewModel : ObservableObject
 
     public ObservableCollection<FanRow> Fans { get; } = new();
     public ObservableCollection<FanRow> GpuFans { get; } = new();
-    public ObservableCollection<ProfileItem> Profiles { get; } = new();
+    public ObservableCollection<FanModeItem> FanModeItems { get; } = new();
 
     public void Attach()
     {
@@ -64,7 +69,6 @@ public sealed partial class DashboardViewModel : ObservableObject
         _attached = true;
         _host.Updated += OnUpdated;
         if (_host.Latest is { } latest) Apply(latest);
-        else RefreshProfiles(_host.Settings.ActiveProfile);
     }
 
     public void Detach()
@@ -99,9 +103,9 @@ public sealed partial class DashboardViewModel : ObservableObject
             .Select(c => new FanRow(c.DisplayName, FormatRpm(c.Rpm), c.Managed ? $"hedef %{c.TargetPercent:0}" : "BIOS")));
         Replace(GpuFans, sensors.GpuFans.Select((f, i) => new FanRow($"GPU Fanı {i + 1}", FormatRpm(f.Rpm), "")));
 
-        RefreshProfiles(state.ActiveProfile);
+        foreach (var item in FanModeItems) item.IsActive = item.Mode == state.FanMode;
 
-        var effect = _host.Settings.Profiles.FirstOrDefault(p => p.Name == state.ActiveProfile)?.Light.Effect;
+        var effect = _host.Settings.Light.Effect;
         LightEffectName = EffectName(effect);
         if (state.LightColor is { } c)
         {
@@ -114,17 +118,6 @@ public sealed partial class DashboardViewModel : ObservableObject
             // The effect name already reads "Kapalı" when the effect is off; don't repeat it.
             LightStatus = effect == LightEffect.Off ? "" : "Kapalı";
         }
-    }
-
-    private void RefreshProfiles(string active)
-    {
-        var names = _host.Settings.Profiles.Select(p => p.Name).ToList();
-        if (!names.SequenceEqual(Profiles.Select(p => p.Name)))
-        {
-            Profiles.Clear();
-            foreach (var n in names) Profiles.Add(new ProfileItem(n, n == active, _host.ApplyProfile));
-        }
-        foreach (var p in Profiles) p.IsActive = p.Name == active;
     }
 
     public static string EffectName(LightEffect? effect) => effect switch
