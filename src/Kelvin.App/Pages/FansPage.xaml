@@ -47,7 +47,7 @@
                 <TextBlock x:Name="ReasonText" Text="{Binding Reason}" Style="{StaticResource HudLabel}"
                            Foreground="{StaticResource HudSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
                 <TextBlock x:Name="RunningText" Text="{Binding Running}" Style="{StaticResource HudLabel}"
-                           Foreground="{StaticResource HudAmberBrush}" Margin="0,4,0,0" />
+                           Foreground="{StaticResource HudMutedBrush}" Margin="0,4,0,0" />
             </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding SelectedRole}" Value="{x:Null}">

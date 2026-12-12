@@ -28,4 +28,8 @@ public static class SafetyLimits
     public const int ProbeWindowStart = 4;
     public const int ProbeRetrySeconds = 30;
     public const int ReprobeMinIntervalSeconds = 30;
+
+    /// <summary>Longest step one tick may count: after sleep or a stalled sensor read, a single sample must not
+    /// fill the pump-stopped, emergency, warning or probe timers.</summary>
+    public const double MaxTickSeconds = 1.5;
 }

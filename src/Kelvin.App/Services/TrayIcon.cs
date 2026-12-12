@@ -122,11 +122,24 @@ public sealed class TrayIcon : IDisposable
         _ => mode.ToString(),
     };
 
+    /// <summary>The Kelvin icon from this assembly's resources; the Windows application icon if it can't be read.</summary>
     private static System.Drawing.Icon LoadIcon()
     {
-        var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/kelvin.ico"));
-        using var stream = resource!.Stream;
-        return new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+        try
+        {
+            var resource = System.Windows.Application.GetResourceStream(
+                new Uri("pack://application:,,,/Kelvin;component/Assets/kelvin.ico"));
+            if (resource is not null)
+            {
+                using var stream = resource.Stream;
+                return new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Tepsi simgesi yüklenemedi");
+        }
+        return (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone(); // a copy: Dispose must not touch the shared one
     }
 
     public void Dispose()

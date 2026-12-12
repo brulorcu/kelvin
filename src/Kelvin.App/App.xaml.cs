@@ -91,10 +91,23 @@ public partial class App : Application
         _host = new EngineHost();
         _host.Start();
 
-        _window = new MainWindow(_host, this);
-        _single.ListenForShow(() => Dispatcher.BeginInvoke(() => _window?.ShowAndActivate()));
-        _window.InitializeTray();
-        if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
+        // Without a window and tray the user could neither see nor stop Kelvin: never keep controlling fans then.
+        try
+        {
+            _window = new MainWindow(_host, this);
+            _single.ListenForShow(() => Dispatcher.BeginInvoke(() => _window?.ShowAndActivate()));
+            _window.InitializeTray();
+            if (!e.Args.Contains("--tray")) _window.ShowAndActivate();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Pencere veya tepsi simgesi açılamadı");
+            Interlocked.Exchange(ref _exiting, 1);
+            try { _host.StopBlocking(); } catch { } // the fans go back to BIOS before the message says so
+            System.Windows.MessageBox.Show($"Kelvin başlatılamadı: {ex.Message}. Fanlar BIOS denetimine bırakıldı.",
+                "Kelvin", MessageBoxButton.OK, MessageBoxImage.Error);
+            ExitNow();
+        }
     }
 
     /// <summary>Turns the HUD glows off while Windows animations are off (RingGauge checks the setting itself).</summary>

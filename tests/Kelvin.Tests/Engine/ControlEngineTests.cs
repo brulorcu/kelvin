@@ -695,9 +695,13 @@ public class ControlEngineTests
         expected += (1 - Math.Exp(-1 / 30.0)) * (70 - expected);
         Assert.Equal(expected, engine.Tick(1).CpuFanC!.Value, 6);
 
-        // The tick's real length is used, not a fixed second.
-        expected += (1 - Math.Exp(-2 / 30.0)) * (70 - expected);
-        Assert.Equal(expected, engine.Tick(2).CpuFanC!.Value, 6);
+        // The tick's real length is used, not a fixed second...
+        expected += (1 - Math.Exp(-1.5 / 30.0)) * (70 - expected);
+        Assert.Equal(expected, engine.Tick(1.5).CpuFanC!.Value, 6);
+
+        // ...up to SafetyLimits.MaxTickSeconds: a longer gap counts as 1.5 s.
+        expected += (1 - Math.Exp(-SafetyLimits.MaxTickSeconds / 30.0)) * (70 - expected);
+        Assert.Equal(expected, engine.Tick(300).CpuFanC!.Value, 6);
     }
 
     // 12 (P4)
@@ -942,5 +946,36 @@ public class ControlEngineTests
         var state = engine.Tick(1);
 
         Assert.Same(state, seen);
+    }
+
+    // Sleep or a stalled sensor read: the first tick after it can carry hundreds of seconds.
+    [Fact]
+    public void Tick_LongGap_PumpAtZeroForOneSample_NotPumpStopped()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 10);
+
+        var correct = _sensors.RpmFor!;
+        _sensors.RpmFor = (id, p) => id == Pump ? 0 : correct(id, p); // the pump is still spinning up after wake
+        var state = engine.Tick(300);
+
+        Assert.False(state.PumpStopped);
+        Assert.False(state.Safety.Emergency);
+    }
+
+    [Fact]
+    public void Tick_LongGap_ProbeNotFinishedBySingleSample()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Assert.True(engine.Tick(1).Wiring.Probing); // tick 1 starts the probe
+
+        var state = engine.Tick(300);
+
+        Assert.True(state.Wiring.Probing);
+        Assert.True(state.Wiring.Probe.Count == 0, "the probe classified from one sample");
     }
 }

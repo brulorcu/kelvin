@@ -103,6 +103,7 @@ public sealed class ControlEngine
     {
         if (_shutDown) return _last ??= EmptyState();
         if (!double.IsFinite(seconds) || seconds < 0) seconds = 0;
+        seconds = Math.Min(seconds, SafetyLimits.MaxTickSeconds);
 
         EngineState state;
         try
@@ -142,8 +143,10 @@ public sealed class ControlEngine
         string hotText = hot ? _temperature.Text(cpuRaw, gpuRaw) : "";
 
         // 4./5. Probe, or the runtime wiring check.
+        // Before the first decision the probe is about to run everything at 100%; its decision, not a runtime
+        // check against the saved roles, gives the first KABLO message.
         if (_probe is not null) FeedProbe(snapshot.Fans, seconds, settings);
-        else WatchWiring(snapshot.Fans, WatchedRoles(EffectiveRoles(ids, settings), settings), seconds);
+        else if (_decision is not null) WatchWiring(snapshot.Fans, WatchedRoles(EffectiveRoles(ids, settings), settings), seconds);
         if (_probe is null && ProbeDue()) StartProbe(ids);
 
         // 6.–8. Targets by effective role, then set the fans.

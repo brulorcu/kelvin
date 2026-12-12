@@ -230,6 +230,30 @@ public class ControlEngineLightAlertTests
     }
 
     [Fact]
+    public void Alerts_FirstCableAlert_IsTheProbeDecision()
+    {
+        // Today's miswiring, with the pump already spinning fast under BIOS control before Kelvin starts.
+        LegacySaved();
+        _sensors.RpmFor = (id, p) => id switch
+        {
+            Cpu => 3850,
+            Pump => RadiatorRpm(p),
+            Case1 => CaseRpm(p),
+            _ => 0,
+        };
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks + 30);
+
+        var cable = Assert.Single(state.Alerts, a => a.Kind == AlertKind.Cable);
+        Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan girişinde.", cable.Text);
+        Assert.Single(AlertLines("KABLO"));
+        // Pump protection unchanged: the pump header never went below the floor, the probe ran it at 100.
+        Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"CPU Fan at {c.Percent}"));
+        Assert.All(_fans.Calls.Take(_fans.Channels.Count), c => Assert.Equal(100, c.Percent));
+        Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Cpu]);
+    }
+
+    [Fact]
     public void Alerts_TemperatureWarning_DoesNotChangeFanTargets()
     {
         // Two identical machines; only one GPU is hot. Case fans follow the CPU only, so the fans must not differ.
