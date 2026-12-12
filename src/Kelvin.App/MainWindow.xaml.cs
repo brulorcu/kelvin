@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Interop;
 using Kelvin.App.Pages;
 using Kelvin.App.Services;
+using Kelvin.Core.Alerts;
 using Kelvin.Core.Engine;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
@@ -14,10 +15,9 @@ public partial class MainWindow : FluentWindow
     private readonly EngineHost _host;
     private readonly App _app;
     private TrayIcon? _tray;
-    private bool _cableShown;
-    private bool _pumpShown;
-    private bool _temperatureShown;
-    private bool _emergencyShown;
+    /// <summary>The newest alert already handled for balloons. Starts empty, so alerts the engine raised before
+    /// the window's first update are shown too.</summary>
+    private AlertEvent? _lastAlert;
 
     public MainWindow(EngineHost host, App app)
     {
@@ -94,25 +94,22 @@ public partial class MainWindow : FluentWindow
         NotifyRaises(state);
     }
 
-    /// <summary>One balloon per raise: only when a warning turns on, never again while it stays on.</summary>
+    /// <summary>One balloon per engine raise: the entries added to the alert snapshot since the last update, oldest first.</summary>
     private void NotifyRaises(EngineState state)
     {
-        if (Rising(ref _cableShown, state.Wiring.CableWarning))
-            _tray?.Notify("KABLO", state.Wiring.Message.Length > 0 ? state.Wiring.Message : "Kablolar değişmiş görünüyor.");
-        if (Rising(ref _pumpShown, state.PumpStopped))
-            _tray?.Notify("POMPA DURDU", "Pompa durdu: bütün fanlar %100.");
-        if (Rising(ref _temperatureShown, state.TemperatureWarning))
-            _tray?.Notify("SICAKLIK", state.TemperatureText);
-        if (Rising(ref _emergencyShown, state.Safety.Emergency))
-            _tray?.Notify("ACİL DURUM", "Acil durum: bütün fanlar %100");
+        foreach (var alert in AlertLog.NewSince(state.Alerts, _lastAlert))
+            if (BalloonTitle(alert.Kind) is { } title) _tray?.Notify(title, alert.Text);
+        if (state.Alerts.Count > 0) _lastAlert = state.Alerts[0];
     }
 
-    private static bool Rising(ref bool was, bool now)
+    private static string? BalloonTitle(AlertKind kind) => kind switch
     {
-        bool rising = now && !was;
-        was = now;
-        return rising;
-    }
+        AlertKind.Cable => "KABLO",
+        AlertKind.PumpStopped => "POMPA DURDU",
+        AlertKind.Temperature => "SICAKLIK",
+        AlertKind.Emergency => "ACİL DURUM",
+        _ => null, // İLK TANIMA and ÖLÇÜM show in the window only
+    };
 
     protected override void OnClosing(CancelEventArgs e)
     {

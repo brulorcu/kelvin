@@ -17,6 +17,68 @@ public class AlertTests
         Assert.Equal("olay 5", log.Items[19].Text);
     }
 
+    private static readonly DateTime T0 = new(2026, 12, 12, 10, 0, 0);
+
+    private static AlertEvent Event(int minute, AlertKind kind = AlertKind.Temperature) =>
+        new(T0.AddMinutes(minute), kind, $"olay {minute}");
+
+    [Fact]
+    public void NewSince_NoMarker_ReturnsAllOldestFirst()
+    {
+        var a = Event(0);
+        var b = Event(1);
+        IReadOnlyList<AlertEvent> newestFirst = [b, a];
+
+        Assert.Equal([a, b], AlertLog.NewSince(newestFirst, null));
+    }
+
+    [Fact]
+    public void NewSince_Marker_ReturnsOnlyNewerOldestFirst()
+    {
+        var a = Event(0);
+        var b = Event(1);
+        var c = Event(2);
+
+        Assert.Equal([b, c], AlertLog.NewSince([c, b, a], a));
+        Assert.Empty(AlertLog.NewSince([c, b, a], c));
+    }
+
+    [Fact]
+    public void NewSince_SameSnapshotAgain_ReturnsNothing()
+    {
+        // A fail-safe or repeated tick republishes the same snapshot: no raise, no new entry.
+        var a = Event(0, AlertKind.Emergency);
+        IReadOnlyList<AlertEvent> snapshot = [a];
+
+        Assert.Single(AlertLog.NewSince(snapshot, null));
+        Assert.Empty(AlertLog.NewSince(snapshot.ToArray(), a));
+    }
+
+    [Fact]
+    public void NewSince_EqualValuedEarlierEvent_IsStillNew()
+    {
+        // Two raises with the same time, kind and text are two raises: the marker is the instance.
+        var first = Event(0);
+        var second = Event(0);
+
+        Assert.Equal([second], AlertLog.NewSince([second, first], first));
+    }
+
+    [Fact]
+    public void NewSince_MarkerPushedOut_ReturnsAll()
+    {
+        var log = new AlertLog();
+        var marker = Event(0);
+        log.Add(marker);
+        for (var i = 1; i <= 20; i++) log.Add(Event(i));
+
+        var fresh = AlertLog.NewSince(log.Items, marker);
+
+        Assert.Equal(20, fresh.Count);
+        Assert.Equal("olay 1", fresh[0].Text);
+        Assert.Equal("olay 20", fresh[19].Text);
+    }
+
     [Fact]
     public void TempWarning_RaisesAfterTenSeconds()
     {
