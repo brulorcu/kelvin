@@ -105,7 +105,7 @@
     </Page.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-        <StackPanel Margin="0,4,0,18">
+        <StackPanel Margin="0,12,0,18">
             <!-- Header -->
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding Header}" Style="{StaticResource HudLabel}" FontSize="11"

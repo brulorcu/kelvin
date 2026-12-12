@@ -104,6 +104,11 @@ public static class DisplayText
         _ => "ÖLÇÜM: ?",
     };
 
+    /// <summary>The dashboard lists a managed header that spins, plus any pump-protected header (a stopped pump
+    /// must stay visible). Empty headers at 0 rpm stay on the Fans page only.</summary>
+    public static bool ShowOnDashboard(ChannelState channel) =>
+        channel.Managed && (IsPumpProtected(channel) || channel.Rpm is double rpm && double.IsFinite(rpm) && rpm > 0);
+
     /// <summary>The Fans page lists a header that spins or whose role is not Empty.</summary>
     public static bool ShowOnFansPage(ChannelState channel) =>
         channel.Role != ChannelRole.Empty || channel.Rpm is double rpm && double.IsFinite(rpm) && rpm > 0;

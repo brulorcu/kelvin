@@ -127,7 +127,7 @@ public sealed partial class DashboardViewModel : ObservableObject
         if (sensors.GpuTempC is double gpu) _gpuHistory.Add(gpu);
         GpuValues = _gpuHistory.Values;
 
-        Replace(Fans, state.Channels.Where(c => c.Managed).Select(RowOf));
+        Replace(Fans, state.Channels.Where(DisplayText.ShowOnDashboard).Select(RowOf));
         Replace(Alerts, state.Alerts.Take(RecentAlerts)
             .Select(a => new AlertRow(DisplayText.AlertLabel(a.Kind), DisplayText.AlertLine(a))));
         HasAlerts = Alerts.Count > 0;

@@ -126,6 +126,19 @@ public class DisplayTextTests
     }
 
     [Fact]
+    public void ShowOnDashboard_ManagedAndSpinningOrPump()
+    {
+        ChannelState Ch(ChannelRole role, ProbeClass? probe, double? rpm, bool managed = true) =>
+            new("System Fan #3", "x", role, probe, rpm, 25, managed);
+        Assert.True(DisplayText.ShowOnDashboard(Ch(ChannelRole.Case, ProbeClass.Fan, 634)));
+        Assert.False(DisplayText.ShowOnDashboard(Ch(ChannelRole.Case, ProbeClass.Empty, 0))); // empty header
+        Assert.False(DisplayText.ShowOnDashboard(Ch(ChannelRole.Case, ProbeClass.Empty, null)));
+        Assert.True(DisplayText.ShowOnDashboard(Ch(ChannelRole.Pump, ProbeClass.PumpLike, 0))); // a stopped pump stays visible
+        Assert.True(DisplayText.ShowOnDashboard(Ch(ChannelRole.Radiator, ProbeClass.PumpLike, 0)));
+        Assert.False(DisplayText.ShowOnDashboard(Ch(ChannelRole.Case, ProbeClass.Fan, 634, managed: false)));
+    }
+
+    [Fact]
     public void EmptyHeaderBlock_ProbedEmptyAndNotListedAbove()
     {
         ChannelState Ch(ChannelRole role, ProbeClass? probe, double? rpm) => new("System Fan #3", "x", role, probe, rpm, 0, false);
