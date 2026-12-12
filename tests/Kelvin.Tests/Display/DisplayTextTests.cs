@@ -104,4 +104,61 @@ public class DisplayTextTests
         Assert.Equal("SICAKLIK", DisplayText.AlertLabel(AlertKind.Temperature));
         Assert.Equal("ACİL DURUM", DisplayText.AlertLabel(AlertKind.Emergency));
     }
+    [Fact]
+    public void ProbeLabel_PerClass()
+    {
+        Assert.Equal("ÖLÇÜM: POMPA", DisplayText.ProbeLabel(ProbeClass.PumpLike));
+        Assert.Equal("ÖLÇÜM: FAN", DisplayText.ProbeLabel(ProbeClass.Fan));
+        Assert.Equal("ÖLÇÜM: BOŞ", DisplayText.ProbeLabel(ProbeClass.Empty));
+        Assert.Equal("ÖLÇÜM: ?", DisplayText.ProbeLabel(ProbeClass.Unknown));
+        Assert.Equal("ÖLÇÜM: ?", DisplayText.ProbeLabel(null)); // before the first probe
+    }
+
+    [Fact]
+    public void ShowOnFansPage_SpinningOrNotEmpty()
+    {
+        ChannelState Ch(ChannelRole role, double? rpm) => new("System Fan #3", "x", role, ProbeClass.Empty, rpm, 0, false);
+        Assert.True(DisplayText.ShowOnFansPage(Ch(ChannelRole.Case, 0)));
+        Assert.True(DisplayText.ShowOnFansPage(Ch(ChannelRole.Empty, 640)));
+        Assert.False(DisplayText.ShowOnFansPage(Ch(ChannelRole.Empty, 0)));
+        Assert.False(DisplayText.ShowOnFansPage(Ch(ChannelRole.Empty, null)));
+        Assert.False(DisplayText.ShowOnFansPage(Ch(ChannelRole.Empty, double.NaN)));
+    }
+
+    [Fact]
+    public void ShownRole_SavedFirst_ThenDecision_ThenRunRole()
+    {
+        var saved = new Dictionary<string, ChannelRole> { ["CPU Fan"] = ChannelRole.Radiator };
+        var effective = new Dictionary<string, ChannelRole> { ["CPU Fan"] = ChannelRole.Pump, ["Pump Fan"] = ChannelRole.Radiator };
+        Assert.Equal(ChannelRole.Radiator, DisplayText.ShownRole("CPU Fan", saved, effective, ChannelRole.Pump));
+        Assert.Equal(ChannelRole.Radiator, DisplayText.ShownRole("Pump Fan", saved, effective, ChannelRole.Pump));
+        Assert.Equal(ChannelRole.Pump, DisplayText.ShownRole("CPU Fan", null, effective, ChannelRole.Case));
+        Assert.Equal(ChannelRole.Case, DisplayText.ShownRole("System Fan #1", null, effective, ChannelRole.Case));
+    }
+
+    [Fact]
+    public void ProposalText_ListsNonEmptyRolesByHeader()
+    {
+        var roles = new Dictionary<string, ChannelRole>
+        {
+            ["System Fan #1"] = ChannelRole.Case,
+            ["Pump Fan"] = ChannelRole.Radiator,
+            ["CPU Fan"] = ChannelRole.Pump,
+            ["System Fan #2"] = ChannelRole.Empty,
+        };
+        Assert.Equal(
+            "\"Doğru, kaydet\" bu atamayı kaydeder ve elle seçtiğiniz rollerin (Pompa dahil) yerine geçer: "
+            + "CPU_FAN → Pompa · PUMP_FAN → Radyatör fanları · SYS_FAN1 → Kasa fanları",
+            DisplayText.ProposalText(roles));
+    }
+
+    [Fact]
+    public void CurveMarker_RadiatorCpu_CaseBySource()
+    {
+        Assert.Equal(60, DisplayText.CurveMarkerC(ChannelRole.Radiator, CaseFanSource.MaxCpuGpu, 60, 70));
+        Assert.Equal(70, DisplayText.CurveMarkerC(ChannelRole.Case, CaseFanSource.MaxCpuGpu, 60, 70));
+        Assert.Equal(60, DisplayText.CurveMarkerC(ChannelRole.Case, CaseFanSource.CpuOnly, 60, 70));
+        Assert.Equal(60, DisplayText.CurveMarkerC(ChannelRole.Case, CaseFanSource.MaxCpuGpu, 60, null)); // GPU missing
+        Assert.Null(DisplayText.CurveMarkerC(ChannelRole.Case, CaseFanSource.MaxCpuGpu, null, 70)); // the fans hold without CPU
+    }
 }

@@ -96,7 +96,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
-        if (sender is not RadioButton item) return;
+        if (sender is RadioButton item) PageHost.Navigate(PageFor(item));
+    }
+
+    private Page PageFor(RadioButton item)
+    {
         if (!_pages.TryGetValue(item, out var page))
         {
             page = item == NavFans ? new FansPage()
@@ -105,7 +109,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 : new DashboardPage();
             _pages[item] = page;
         }
-        PageHost.Navigate(page);
+        return page;
+    }
+
+    /// <summary>"Elle düzelt": the Fans page, with its role combos highlighted.</summary>
+    private void OpenRoleFix()
+    {
+        ((FansPage)PageFor(NavFans)).ShowRoleFix();
+        NavFans.IsChecked = true;
     }
 
     /// <summary>One page at a time, no history: drops the back stack once a navigation lands.</summary>
@@ -149,7 +160,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
         if (strip.CanConfirm) actions.Children.Add(StripButton("Doğru, kaydet", "HudButton", () => _host.ConfirmWiring()));
-        if (strip.CanFix) actions.Children.Add(StripButton("Elle düzelt", "HudButtonGhost", () => NavFans.IsChecked = true));
+        if (strip.CanFix) actions.Children.Add(StripButton("Elle düzelt", "HudButtonGhost", OpenRoleFix));
         if (strip.Closable)
         {
             var close = StripButton("\uE711", "HudButtonGhost", () =>

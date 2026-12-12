@@ -95,5 +95,44 @@ public static class DisplayText
         _ => kind.ToString().ToUpperInvariant(),
     };
 
+    /// <summary>What the last probe saw on a header, as the Fans page shows it; <c>?</c> before the first probe.</summary>
+    public static string ProbeLabel(ProbeClass? probe) => probe switch
+    {
+        ProbeClass.PumpLike => "ÖLÇÜM: POMPA",
+        ProbeClass.Fan => "ÖLÇÜM: FAN",
+        ProbeClass.Empty => "ÖLÇÜM: BOŞ",
+        _ => "ÖLÇÜM: ?",
+    };
+
+    /// <summary>The Fans page lists a header that spins or whose role is not Empty.</summary>
+    public static bool ShowOnFansPage(ChannelState channel) =>
+        channel.Role != ChannelRole.Empty || channel.Rpm is double rpm && double.IsFinite(rpm) && rpm > 0;
+
+    /// <summary>The role a header's combo shows: the saved role, else the decision's, else the run role.</summary>
+    public static ChannelRole ShownRole(string id, IReadOnlyDictionary<string, ChannelRole>? saved,
+        IReadOnlyDictionary<string, ChannelRole> effective, ChannelRole runRole) =>
+        saved is not null && saved.TryGetValue(id, out var s) ? s
+        : effective.TryGetValue(id, out var e) ? e
+        : runRole;
+
+    /// <summary>What "Doğru, kaydet" saves: the decision's roles (Empty left out), which replace the user's manual choices.</summary>
+    public static string ProposalText(IReadOnlyDictionary<string, ChannelRole> effective) =>
+        "\"Doğru, kaydet\" bu atamayı kaydeder ve elle seçtiğiniz rollerin (Pompa dahil) yerine geçer: "
+        + string.Join(" · ", effective
+            .Where(r => r.Value != ChannelRole.Empty)
+            .Select(r => (Chip: ChipOf(r.Key), r.Value))
+            .OrderBy(r => r.Chip, StringComparer.Ordinal)
+            .Select(r => $"{r.Chip} → {ChannelRoles.DisplayName(r.Value)}"));
+
+    /// <summary>The curve editor's marker, as the engine picks the fan temperature: the CPU for the radiator; for the
+    /// case the higher of CPU and GPU when <paramref name="source"/> says so. Null without a CPU value (the fans hold).</summary>
+    public static double? CurveMarkerC(ChannelRole curve, CaseFanSource source, double? cpuFanC, double? gpuFanC)
+    {
+        if (cpuFanC is not double cpu) return null;
+        return curve == ChannelRole.Case && source == CaseFanSource.MaxCpuGpu && gpuFanC is double gpu
+            ? Math.Max(cpu, gpu)
+            : cpu;
+    }
+
     private static string Num(double value) => double.IsFinite(value) ? value.ToString("0", Invariant) : None;
 }

@@ -7,14 +7,14 @@ using Kelvin.Core.Fans;
 namespace Kelvin.App.Controls;
 
 /// <summary>
-/// Draggable fan-curve editor: X = temperature (20–100 °C), Y = fan percent (0–100).
+/// Draggable fan-curve editor in the HUD look: X = temperature (20–100 °C), Y = fan percent (0–100), square handles.
 /// Drag a point to move it, double-click empty space to add one, right-click a point to remove it.
 /// While dragging only the local copy changes; <see cref="CurveCommitted"/> fires on release / add / remove.
 /// </summary>
 public sealed class CurveEditor : FrameworkElement
 {
     private const double MinTemp = CurveEditing.MinTempC, MaxTemp = CurveEditing.MaxTempC;
-    private const double PointRadius = 6, HitRadius = 11;
+    private const double HandleHalf = 5, HitRadius = 11;
     private const double PadLeft = 40, PadRight = 14, PadTop = 12, PadBottom = 26;
 
     public static readonly DependencyProperty CurveProperty = DependencyProperty.Register(
@@ -54,15 +54,20 @@ public sealed class CurveEditor : FrameworkElement
 
     private Brush Res(string key, Brush fallback) => TryFindResource(key) as Brush ?? fallback;
 
+    private Typeface LabelFace => new(TryFindResource("HudFontMono") as FontFamily ?? new FontFamily("Consolas"),
+        FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
         if (w < PadLeft + PadRight + 20 || h < PadTop + PadBottom + 20) return;
 
-        var gridPen = new Pen(Res("ControlStrokeColorDefaultBrush", Brushes.DimGray), 1);
-        var text = Res("TextFillColorSecondaryBrush", Brushes.Gray);
-        var accent = Res("AccentFillColorDefaultBrush", Brushes.DodgerBlue);
-        var primary = Res("TextFillColorPrimaryBrush", Brushes.White);
+        var gridPen = new Pen(Res("HudLineBrush", Brushes.DimGray), 1);
+        var text = Res("HudMutedBrush", Brushes.Gray);
+        var accent = Res("HudAccentBrush", Brushes.DodgerBlue);
+        var primary = Res("HudTextBrush", Brushes.White);
+        var amber = Res("HudAmberBrush", Brushes.Orange);
+        var face = LabelFace;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // hit-testable surface
@@ -76,19 +81,19 @@ public sealed class CurveEditor : FrameworkElement
         for (int t = 20; t <= 100; t += 10)
         {
             dc.DrawLine(gridPen, new Point(X(t), PadTop), new Point(X(t), PadTop + PlotH));
-            Label(dc, t.ToString(CultureInfo.InvariantCulture), text, dpi, X(t), PadTop + PlotH + 4, centered: true);
+            Label(dc, face, t.ToString(CultureInfo.InvariantCulture), text, dpi, X(t), PadTop + PlotH + 6, centered: true);
         }
         for (int p = 0; p <= 100; p += 10)
         {
             dc.DrawLine(gridPen, new Point(PadLeft, Y(p)), new Point(PadLeft + PlotW, Y(p)));
-            Label(dc, p.ToString(CultureInfo.InvariantCulture), text, dpi, PadLeft - 6, Y(p) - 7, right: true);
+            Label(dc, face, p.ToString(CultureInfo.InvariantCulture), text, dpi, PadLeft - 6, Y(p) - 7, right: true);
         }
 
         if (CurrentTemp is double now && now >= MinTemp && now <= MaxTemp)
         {
-            var pen = new Pen(Res("SystemFillColorCautionBrush", Brushes.Orange), 1.5) { DashStyle = DashStyles.Dash };
+            var pen = new Pen(amber, 1) { DashStyle = DashStyles.Dash };
             dc.DrawLine(pen, new Point(X(now), PadTop), new Point(X(now), PadTop + PlotH));
-            Label(dc, $"{now:0} °C", Res("SystemFillColorCautionBrush", Brushes.Orange), dpi, X(now) + 4, PadTop + 2);
+            Label(dc, face, $"{now.ToString("0", CultureInfo.InvariantCulture)}°", amber, dpi, X(now) + 4, PadTop + 2);
         }
 
         var curve = _working;
@@ -103,26 +108,29 @@ public sealed class CurveEditor : FrameworkElement
             ctx.LineTo(new Point(PadLeft + PlotW, Y(pts[^1].Percent)), true, true);
         }
         geometry.Freeze();
-        dc.DrawGeometry(null, new Pen(accent, 2) { LineJoin = PenLineJoin.Round }, geometry);
+        dc.DrawGeometry(null, new Pen(accent, 2) { LineJoin = PenLineJoin.Miter }, geometry);
 
-        var outline = new Pen(primary, 1.5);
+        var background = Res("HudBackgroundBrush", Brushes.Black);
+        var outline = new Pen(accent, 1.5);
         for (int i = 0; i < pts.Count; i++)
-            dc.DrawEllipse(i == _dragIndex ? primary : accent, outline,
-                new Point(X(pts[i].TempC), Y(pts[i].Percent)), PointRadius, PointRadius);
+        {
+            var c = new Point(X(pts[i].TempC), Y(pts[i].Percent));
+            dc.DrawRectangle(i == _dragIndex ? primary : background, outline,
+                new Rect(c.X - HandleHalf, c.Y - HandleHalf, 2 * HandleHalf, 2 * HandleHalf));
+        }
 
         if (_dragIndex >= 0)
         {
             var p = pts[_dragIndex];
-            Label(dc, $"{p.TempC:0} °C / %{p.Percent:0}", primary, dpi, X(p.TempC) + 10, Y(p.Percent) - 22);
+            string at = $"{p.TempC.ToString("0", CultureInfo.InvariantCulture)}° / %{p.Percent.ToString("0", CultureInfo.InvariantCulture)}";
+            Label(dc, face, at, primary, dpi, X(p.TempC) + 10, Y(p.Percent) - 22);
         }
     }
 
-    private void Label(DrawingContext dc, string s, Brush brush, double dpi, double x, double y,
+    private static void Label(DrawingContext dc, Typeface face, string s, Brush brush, double dpi, double x, double y,
         bool centered = false, bool right = false)
     {
-        var ft = new FormattedText(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-            11, brush, dpi);
+        var ft = new FormattedText(s, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, 10, brush, dpi);
         double left = centered ? x - ft.Width / 2 : right ? x - ft.Width : x;
         dc.DrawText(ft, new Point(left, y));
     }
