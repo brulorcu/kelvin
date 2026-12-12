@@ -108,6 +108,16 @@ public static class DisplayText
     public static bool ShowOnFansPage(ChannelState channel) =>
         channel.Role != ChannelRole.Empty || channel.Rpm is double rpm && double.IsFinite(rpm) && rpm > 0;
 
+    /// <summary>The "BOŞ GİRİŞLER" block: a header the probe saw empty that the main list leaves out, so it can still
+    /// be given a role (spec §6) and a header saved as Boş does not vanish.</summary>
+    public static bool ShowAsEmptyHeader(ChannelState channel) =>
+        channel.Probe == ProbeClass.Empty && !ShowOnFansPage(channel);
+
+    /// <summary>The muted line under a role combo when the header runs with another role than the one shown
+    /// (mid-KABLO: the saved role vs. the decision's); null when they agree.</summary>
+    public static string? RunningNote(ChannelRole shown, ChannelRole run) =>
+        shown == run ? null : $"ŞU AN: {ChannelRoles.DisplayName(run)}";
+
     /// <summary>The role a header's combo shows: the saved role, else the decision's, else the run role.</summary>
     public static ChannelRole ShownRole(string id, IReadOnlyDictionary<string, ChannelRole>? saved,
         IReadOnlyDictionary<string, ChannelRole> effective, ChannelRole runRole) =>

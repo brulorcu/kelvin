@@ -126,6 +126,26 @@ public class DisplayTextTests
     }
 
     [Fact]
+    public void EmptyHeaderBlock_ProbedEmptyAndNotListedAbove()
+    {
+        ChannelState Ch(ChannelRole role, ProbeClass? probe, double? rpm) => new("System Fan #3", "x", role, probe, rpm, 0, false);
+        Assert.True(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Empty, ProbeClass.Empty, 0)));
+        Assert.True(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Empty, ProbeClass.Empty, null)));
+        Assert.False(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Case, ProbeClass.Empty, 0))); // in the main list
+        Assert.False(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Empty, ProbeClass.Empty, 640))); // spins: main list
+        Assert.False(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Empty, null, 0))); // not probed yet
+        Assert.False(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Empty, ProbeClass.Unknown, 0)));
+    }
+
+    [Fact]
+    public void RunningNote_OnlyWhenShownRoleDiffersFromRunRole()
+    {
+        Assert.Equal("ŞU AN: Pompa", DisplayText.RunningNote(ChannelRole.Radiator, ChannelRole.Pump));
+        Assert.Equal("ŞU AN: Boş", DisplayText.RunningNote(ChannelRole.Case, ChannelRole.Empty));
+        Assert.Null(DisplayText.RunningNote(ChannelRole.Pump, ChannelRole.Pump));
+    }
+
+    [Fact]
     public void ShownRole_SavedFirst_ThenDecision_ThenRunRole()
     {
         var saved = new Dictionary<string, ChannelRole> { ["CPU Fan"] = ChannelRole.Radiator };

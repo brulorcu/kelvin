@@ -50,6 +50,8 @@ public sealed partial class FanChannelRow : ObservableObject
     [ObservableProperty] private IReadOnlyList<RoleChoice> _roleChoices = [];
     [ObservableProperty] private RoleChoice? _selectedRole;
     [ObservableProperty] private bool _highlight;
+    /// <summary><c>ŞU AN: …</c> when the header runs with another role than the combo shows; null when they agree.</summary>
+    [ObservableProperty] private string? _running;
 
     internal void Update(ChannelState channel, ChannelRole shownRole)
     {
@@ -73,7 +75,8 @@ public sealed partial class FanChannelRow : ObservableObject
             // A pick is shown until the saved role catches up (or a few updates pass: the engine refused it).
             if (_pending is ChannelRole pending && (pending == shownRole || --_pendingLeft <= 0)) _pending = null;
             var role = _pending ?? shownRole;
-            SelectedRole = RoleChoices.FirstOrDefault(c => c.Role == role);
+            SelectedRole = RoleChoices.FirstOrDefault(c => c.Role == role); // null (blank, "Seçin") when not allowed
+            Running = DisplayText.RunningNote(role, channel.Role);
         }
         finally { _syncing = false; }
     }
@@ -125,6 +128,8 @@ public sealed partial class FansViewModel : ObservableObject
     public ObservableCollection<ModeChoice> PumpChoices { get; } = [];
     public ObservableCollection<ModeChoice> SourceChoices { get; } = [];
     public ObservableCollection<FanChannelRow> Channels { get; } = [];
+    /// <summary>"BOŞ GİRİŞLER": headers the probe saw empty and the main list leaves out.</summary>
+    public ObservableCollection<FanChannelRow> EmptyChannels { get; } = [];
     public IRelayCommand ResetCommand { get; }
 
     [ObservableProperty] private FanCurve? _curve;
@@ -132,6 +137,7 @@ public sealed partial class FansViewModel : ObservableObject
     [ObservableProperty] private double? _currentTemp;
     [ObservableProperty] private string _proposal = "";
     [ObservableProperty] private bool _hasProposal;
+    [ObservableProperty] private bool _hasEmptyChannels;
 
     public void Attach()
     {
@@ -174,20 +180,9 @@ public sealed partial class FansViewModel : ObservableObject
         var wiring = state.Wiring;
         var saved = _host.Settings.ChannelAssignments; // replaced whole on the loop thread, never changed in place
 
-        var shown = state.Channels.Where(DisplayText.ShowOnFansPage).ToList();
-        for (int i = Channels.Count - 1; i >= 0; i--)
-            if (shown.All(c => c.Id != Channels[i].Id)) Channels.RemoveAt(i);
-        for (int i = 0; i < shown.Count; i++)
-        {
-            var c = shown[i];
-            var row = Channels.FirstOrDefault(x => x.Id == c.Id);
-            if (row is null)
-            {
-                row = new FanChannelRow(c.Id, _host.SetRole);
-                Channels.Insert(Math.Min(i, Channels.Count), row);
-            }
-            row.Update(c, DisplayText.ShownRole(c.Id, saved, wiring.Effective, c.Role));
-        }
+        Sync(Channels, state.Channels.Where(DisplayText.ShowOnFansPage).ToList(), saved, wiring);
+        Sync(EmptyChannels, state.Channels.Where(DisplayText.ShowAsEmptyHeader).ToList(), saved, wiring);
+        HasEmptyChannels = EmptyChannels.Count > 0;
 
         // The fix button shows on KABLO and İLK TANIMA; once neither strip offers it, the highlight goes.
         bool fixable = AlertStrips.For(state, null, false).Any(s => s.CanFix);
@@ -200,9 +195,28 @@ public sealed partial class FansViewModel : ObservableObject
         CurrentTemp = MarkerOf(state);
     }
 
+    /// <summary>Makes <paramref name="rows"/> match <paramref name="channels"/>, in order, keeping existing rows (and an open combo).</summary>
+    private void Sync(ObservableCollection<FanChannelRow> rows, List<ChannelState> channels,
+        IReadOnlyDictionary<string, ChannelRole>? saved, WiringState wiring)
+    {
+        for (int i = rows.Count - 1; i >= 0; i--)
+            if (channels.All(c => c.Id != rows[i].Id)) rows.RemoveAt(i);
+        for (int i = 0; i < channels.Count; i++)
+        {
+            var c = channels[i];
+            var row = rows.FirstOrDefault(x => x.Id == c.Id);
+            if (row is null)
+            {
+                row = new FanChannelRow(c.Id, _host.SetRole);
+                rows.Insert(Math.Min(i, rows.Count), row);
+            }
+            row.Update(c, DisplayText.ShownRole(c.Id, saved, wiring.Effective, c.Role));
+        }
+    }
+
     private void ShowHighlight(bool on)
     {
-        foreach (var row in Channels) row.Highlight = on;
+        foreach (var row in Channels.Concat(EmptyChannels)) row.Highlight = on;
     }
 
     private double? MarkerOf(EngineState state) => DisplayText.CurveMarkerC(

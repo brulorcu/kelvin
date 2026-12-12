@@ -28,6 +28,43 @@
             <Setter Property="BorderBrush" Value="{StaticResource HudLineBrush}" />
         </Style>
 
+        <!-- A header's role: the combo (saved role; blank with "Seçin" when the probe forbids it), the probe's reason,
+             and "ŞU AN: …" when the header runs with another role than the one shown. -->
+        <DataTemplate x:Key="RoleBox">
+            <StackPanel>
+                <Border x:Name="ComboFrame" BorderThickness="1" BorderBrush="Transparent" MaxWidth="220"
+                        HorizontalAlignment="Left">
+                    <Grid>
+                        <ComboBox Style="{StaticResource RoleCombo}" MinWidth="200"
+                                  ItemsSource="{Binding RoleChoices}" DisplayMemberPath="Label"
+                                  SelectedItem="{Binding SelectedRole}"
+                                  AutomationProperties.Name="{Binding Chip, StringFormat='{}{0} rolü'}" />
+                        <TextBlock x:Name="Placeholder" Text="Seçin" Style="{StaticResource HudValue}" FontSize="11"
+                                   Foreground="{StaticResource HudMutedBrush}" Margin="10,0,0,0"
+                                   VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed" />
+                    </Grid>
+                </Border>
+                <TextBlock x:Name="ReasonText" Text="{Binding Reason}" Style="{StaticResource HudLabel}"
+                           Foreground="{StaticResource HudSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                <TextBlock x:Name="RunningText" Text="{Binding Running}" Style="{StaticResource HudLabel}"
+                           Foreground="{StaticResource HudAmberBrush}" Margin="0,4,0,0" />
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding SelectedRole}" Value="{x:Null}">
+                    <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Reason}" Value="{x:Null}">
+                    <Setter TargetName="ReasonText" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Running}" Value="{x:Null}">
+                    <Setter TargetName="RunningText" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Highlight}" Value="True">
+                    <Setter TargetName="ComboFrame" Property="BorderBrush" Value="{StaticResource HudAmberBrush}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
         <DataTemplate x:Key="ChannelRow">
             <Border BorderBrush="{StaticResource HudLineBrush}" BorderThickness="0,0,0,1" Padding="12,8">
                 <StackPanel>
@@ -45,18 +82,8 @@
                                    TextTrimming="CharacterEllipsis" />
                         <ContentControl Grid.Column="1" Style="{StaticResource HudChip}" Content="{Binding Chip}" />
 
-                        <StackPanel Grid.Column="2" Margin="0,0,12,0" VerticalAlignment="Center">
-                            <Border x:Name="ComboFrame" BorderThickness="1" BorderBrush="Transparent" MaxWidth="220"
-                                    HorizontalAlignment="Left">
-                                <ComboBox Style="{StaticResource RoleCombo}" MinWidth="200"
-                                          ItemsSource="{Binding RoleChoices}" DisplayMemberPath="Label"
-                                          SelectedItem="{Binding SelectedRole}"
-                                          AutomationProperties.Name="{Binding Chip, StringFormat='{}{0} rolü'}" />
-                            </Border>
-                            <TextBlock x:Name="ReasonText" Text="{Binding Reason}" Style="{StaticResource HudLabel}"
-                                       Foreground="{StaticResource HudSecondaryBrush}" TextWrapping="Wrap"
-                                       Margin="0,4,0,0" />
-                        </StackPanel>
+                        <ContentControl Grid.Column="2" Margin="0,0,12,0" VerticalAlignment="Center" Focusable="False"
+                                        Content="{Binding}" ContentTemplate="{StaticResource RoleBox}" />
 
                         <TextBlock Grid.Column="3" Text="{Binding ProbeText}" Style="{StaticResource HudLabel}"
                                    VerticalAlignment="Center" />
@@ -82,13 +109,25 @@
                 <DataTrigger Binding="{Binding IsPump}" Value="True">
                     <Setter TargetName="PumpSpeed" Property="Visibility" Value="Visible" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding Reason}" Value="{x:Null}">
-                    <Setter TargetName="ReasonText" Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Highlight}" Value="True">
-                    <Setter TargetName="ComboFrame" Property="BorderBrush" Value="{StaticResource HudAmberBrush}" />
-                </DataTrigger>
             </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- A header the probe saw empty: compact and muted, role combo only (no speed, no curve). -->
+        <DataTemplate x:Key="EmptyRow">
+            <Border BorderBrush="{StaticResource HudLineBrush}" BorderThickness="0,0,0,1" Padding="12,5">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="104" />
+                    </Grid.ColumnDefinitions>
+                    <ContentControl Grid.Column="0" Style="{StaticResource HudChip}" Content="{Binding Chip}" />
+                    <ContentControl Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center" Focusable="False"
+                                    Content="{Binding}" ContentTemplate="{StaticResource RoleBox}" />
+                    <TextBlock Grid.Column="2" Text="{Binding ProbeText}" Style="{StaticResource HudLabel}"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </Border>
         </DataTemplate>
     </Page.Resources>
 
@@ -103,7 +142,7 @@
                                Foreground="{StaticResource HudSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
                     <ItemsControl ItemsSource="{Binding EditModes}" Tag="FansEdit" Focusable="False"
                                   ItemTemplate="{StaticResource Segment}" ItemsPanel="{StaticResource SegmentRow}"
-                                  AutomationProperties.Name="Düzenlenen fan sesi" />
+                                  AutomationProperties.Name="Düzenlenen" />
                 </StackPanel>
             </DockPanel>
 
@@ -124,6 +163,20 @@
                     <ItemsControl ItemsSource="{Binding Channels}" ItemTemplate="{StaticResource ChannelRow}"
                                   Focusable="False" />
                 </Border>
+                <StackPanel>
+                    <StackPanel.Visibility>
+                        <Binding Path="HasEmptyChannels">
+                            <Binding.Converter>
+                                <BooleanToVisibilityConverter />
+                            </Binding.Converter>
+                        </Binding>
+                    </StackPanel.Visibility>
+                    <TextBlock Text="BOŞ GİRİŞLER" Style="{StaticResource SectionLabel}" />
+                    <Border BorderBrush="{StaticResource HudLineBrush}" BorderThickness="1,1,1,0">
+                        <ItemsControl ItemsSource="{Binding EmptyChannels}" ItemTemplate="{StaticResource EmptyRow}"
+                                      Focusable="False" />
+                    </Border>
+                </StackPanel>
             </StackPanel>
 
             <!-- Curves of the mode being edited, per role -->
