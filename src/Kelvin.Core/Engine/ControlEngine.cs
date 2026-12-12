@@ -3,16 +3,20 @@ using Kelvin.Core.Hardware;
 using Kelvin.Core.Lighting;
 using Kelvin.Core.Safety;
 using Kelvin.Core.Settings;
+using Kelvin.Core.Wiring;
 
 namespace Kelvin.Core.Engine;
 
 /// <summary>
-/// Ties sensors, safety, fan curves, pump, lighting and power mode together.
+/// Ties sensors, safety, wiring probe, fan curves, pump, lighting and power mode together.
 /// Single-threaded: callers serialize all calls.
 /// </summary>
+/// <remarks>
+/// Pump protection: a channel whose effective role is Pump, or that the last probe classified PumpLike,
+/// never gets less than <see cref="SafetyLimits.PumpMin"/>. Everything else falls back to 100%.
+/// </remarks>
 public sealed class ControlEngine
 {
-    private const double AverageTimeConstantSeconds = 5; // TODO Task 7: replaced by response-speed EMA
     private const double StaticRetrySeconds = 5;
 
     private readonly ISensorSource _sensors;
@@ -22,10 +26,24 @@ public sealed class ControlEngine
     private readonly Func<AppSettings> _settings;
 
     private readonly SafetyMonitor _safety = new();
-    private readonly Dictionary<string, ChannelRegulator> _regulators = new();
-    private readonly HashSet<string> _managedCaseChannels = ["System Fan #1"];
-    private ExponentialAverage _cpuAverage = new(AverageTimeConstantSeconds);
-    private ExponentialAverage _gpuAverage = new(AverageTimeConstantSeconds);
+    private readonly WiringMonitor _monitor = new();
+    private readonly Dictionary<string, (ChannelRole Role, ChannelRegulator Regulator)> _regulators = new();
+    /// <summary>The percent that actually went out per channel on its last successful Set.</summary>
+    private readonly Dictionary<string, double> _commanded = new();
+    /// <summary>Empty-role channels that reported RPM > 0: managed as Case (P4).</summary>
+    private readonly HashSet<string> _spunUpEmpty = new();
+    /// <summary>Runtime suspects held at 100% until the next probe completes.</summary>
+    private readonly HashSet<string> _held = new();
+    private readonly ExponentialAverage _cpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
+    private readonly ExponentialAverage _gpuFan = new(ResponseSpeeds.TimeConstantSeconds(ResponseSpeed.Normal));
+
+    private ProbeRunner? _probe;
+    private IReadOnlyDictionary<string, ProbeClass>? _lastProbe;
+    private WiringDecision? _decision;
+    private bool _reprobeWanted;
+    private double _secondsSinceProbeStart;
+    private double _secondsSinceProbeEnd;
+    private bool _pumpStopped;
 
     private double? _lastCpuAvg;
     private Rgb? _lastSentColor;
@@ -45,6 +63,12 @@ public sealed class ControlEngine
     }
 
     public event Action<EngineState>? Updated;
+
+    /// <summary>Raised after the engine changed the settings (saved wiring).</summary>
+    public event Action? SettingsChanged;
+
+    /// <summary>Receives every wiring decision change; null in tests.</summary>
+    public Action<string>? Log { get; set; }
 
     public EngineState Tick(double seconds)
     {
@@ -67,69 +91,341 @@ public sealed class ControlEngine
 
     private EngineState TickCore(double seconds)
     {
-
+        // 1. Sensors.
         var settings = _settings();
         var snapshot = ReadSensors();
+        var ids = ChannelIds();
+        _secondsSinceProbeStart += seconds;
+        _secondsSinceProbeEnd += seconds;
 
-        // Same "missing" definition for averages and safety: any non-finite value is missing.
+        // 2. Fan EMAs; the response setting applies live. Any non-finite value is missing.
+        double tau = ResponseSpeeds.TimeConstantSeconds(settings.Response);
+        _cpuFan.TimeConstantSeconds = tau;
+        _gpuFan.TimeConstantSeconds = tau;
         double? cpuRaw = Finite(snapshot.CpuTempC);
         double? gpuRaw = Finite(snapshot.GpuTempC);
-        double? cpuAvg = cpuRaw is double c ? _cpuAverage.Add(c, 1) : null;
-        double? gpuAvg = gpuRaw is double g ? _gpuAverage.Add(g, 1) : null;
-        _lastCpuAvg = cpuAvg;
+        double? cpuFan = cpuRaw is double c ? _cpuFan.Add(c, seconds) : null;
+        double? gpuFan = gpuRaw is double g ? _gpuFan.Add(g, seconds) : null;
+        _lastCpuAvg = cpuFan;
 
+        // 3. Safety on raw values.
         var safety = _safety.Update(cpuRaw, gpuRaw, seconds);
-        bool fullSpeed = safety.Emergency || safety.CpuLost;
+
+        // 4./5. Probe, or the runtime wiring check.
+        if (_probe is not null) FeedProbe(snapshot.Fans, seconds, settings);
+        else WatchWiring(snapshot.Fans, EffectiveRoles(ids, settings), seconds);
+        if (_probe is null && ProbeDue()) StartProbe(ids);
+
+        // 6.–8. Targets by effective role, then set the fans.
+        bool probing = _probe is not null;
+        var roles = EffectiveRoles(ids, settings);
+        bool fullSpeed = safety.Emergency || safety.CpuLost || _pumpStopped
+            || _decision?.Status == WiringStatus.ProbeFailed;
+        bool pumpMissing = _decision?.Status == WiringStatus.PumpMissing;
 
         var channels = new List<ChannelState>();
-        foreach (var id in ChannelIds())
+        foreach (var id in ids)
         {
             var reading = snapshot.Fans.FirstOrDefault(f => f.ChannelId == id);
-            var role = ChannelRoles.LegacyRoleOf(id);
-            double? target = null;
-            bool managed = IsManaged(id, role, reading);
+            var role = roles[id];
+            var probe = ProbeOf(id);
+            bool pumpProtected = role == ChannelRole.Pump || probe == ProbeClass.PumpLike;
 
+            if (role == ChannelRole.Empty && reading?.Rpm is double rpm && double.IsFinite(rpm) && rpm > 0)
+                _spunUpEmpty.Add(id);
+            var runAs = role == ChannelRole.Empty && _spunUpEmpty.Contains(id) ? ChannelRole.Case : role;
+            bool managed = probing || runAs != ChannelRole.Empty || pumpProtected;
+
+            double? target = null;
             if (managed)
             {
-                target = Target(id, role, reading, settings, cpuAvg, gpuAvg, safety, fullSpeed, seconds);
-                try { _fans.Set(id, target.Value); }
-                catch { /* one failing channel never stops the others */ }
+                bool full = probing || fullSpeed || _held.Contains(id) || (pumpMissing && role == ChannelRole.Pump);
+                target = Target(id, runAs, pumpProtected, reading, settings, cpuFan, gpuFan, safety, full, seconds);
+                Send(id, target.Value);
             }
 
             channels.Add(new ChannelState(
-                id,
-                ChannelRoles.DisplayName(role),
-                role,
-                reading?.Rpm,
-                target ?? reading?.Percent ?? 0,
-                managed));
+                id, ChannelRoles.DisplayName(runAs), runAs, probe, reading?.Rpm,
+                target ?? reading?.Percent ?? 0, managed));
         }
 
-        bool rgbOk = UpdateGauge(settings, cpuAvg, seconds);
+        bool rgbOk = UpdateGauge(settings, cpuFan, seconds);
         RetryStaticLight(seconds);
 
+        // 9. State.
         return new EngineState(
-            snapshot, cpuAvg, gpuAvg, safety, channels,
-            LightColorOf(settings), FanModes.DisplayName(settings.FanMode), rgbOk && RgbIsAvailable());
+            snapshot, cpuFan, gpuFan, safety, channels, WiringStateOf(roles), _pumpStopped,
+            settings.FanMode, settings.PowerMode, rgbOk && RgbIsAvailable());
     }
 
-    /// <summary>Best effort: every channel to 100; regulators reset so recovery ramps down smoothly.</summary>
+    /// <summary>Best effort: every channel to 100; regulators reset so recovery ramps down smoothly. Never feeds the probe.</summary>
     private EngineState FailSafe()
     {
-        var channels = new List<ChannelState>();
-        foreach (var id in ChannelIds())
-        {
-            try { _fans.Set(id, 100); }
-            catch { /* keep going */ }
-            var role = ChannelRoles.LegacyRoleOf(id);
-            channels.Add(new ChannelState(id, ChannelRoles.DisplayName(role), role, null, 100, true));
-        }
-        foreach (var regulator in _regulators.Values) regulator.Reset(100);
+        AppSettings? settings = null;
+        try { settings = _settings(); } catch { /* the fault may be the settings themselves */ }
 
-        return EmptyState() with { Channels = channels };
+        var ids = ChannelIds();
+        IReadOnlyDictionary<string, ChannelRole> roles;
+        try { roles = EffectiveRoles(ids, settings); }
+        catch { roles = ids.Distinct().ToDictionary(id => id, ChannelRoles.LegacyRoleOf); }
+
+        var channels = new List<ChannelState>();
+        foreach (var id in ids)
+        {
+            Send(id, 100);
+            var role = roles.TryGetValue(id, out var r) ? r : ChannelRoles.LegacyRoleOf(id);
+            channels.Add(new ChannelState(id, ChannelRoles.DisplayName(role), role, ProbeOf(id), null, 100, true));
+        }
+        ResetRegulators(100);
+
+        return EmptyState() with
+        {
+            Channels = channels,
+            Wiring = WiringStateOf(roles),
+            PumpStopped = _pumpStopped,
+            FanMode = settings?.FanMode ?? FanMode.Balanced,
+            PowerMode = settings?.PowerMode ?? PowerMode.Balanced,
+        };
     }
 
-    public void ApplyActiveProfile()
+    // ---- Wiring ----
+
+    private void StartProbe(IReadOnlyList<string> ids)
+    {
+        _probe = new ProbeRunner(ids);
+        _secondsSinceProbeStart = 0;
+        Log?.Invoke("Kablo ölçümü başladı: bütün fanlar %100.");
+    }
+
+    private void FeedProbe(IReadOnlyList<FanReading> fans, double seconds, AppSettings settings)
+    {
+        var probe = _probe!;
+        probe.Add(fans, seconds);
+        if (!probe.IsDone) return;
+
+        _probe = null;
+        _secondsSinceProbeEnd = 0;
+        _lastProbe = probe.Result();
+        _held.Clear();
+        _spunUpEmpty.Clear();
+        _reprobeWanted = false;
+        SetDecision(WiringPlanner.Decide(_lastProbe, settings.ChannelAssignments));
+    }
+
+    private void WatchWiring(IReadOnlyList<FanReading> fans, IReadOnlyDictionary<string, ChannelRole> roles, double seconds)
+    {
+        var result = _monitor.Update(fans, roles, _commanded, seconds);
+        if (result.PumpStopped != _pumpStopped)
+            Log?.Invoke(result.PumpStopped ? "Pompa durdu: bütün fanlar %100." : "Pompa yeniden dönüyor.");
+        _pumpStopped = result.PumpStopped;
+
+        foreach (var id in result.Suspects)
+        {
+            // A Pump header that reads like a fan, where the last probe already saw a fan: the decision
+            // already carries the warning, and re-probing would only repeat the same answer every 30 s.
+            if (roles.GetValueOrDefault(id) == ChannelRole.Pump && ProbeOf(id) == ProbeClass.Fan) continue;
+
+            if (_held.Add(id)) Log?.Invoke($"{id} girişi kabloyla uyuşmuyor: %100 ve yeniden ölçüm.");
+            _reprobeWanted = true;
+        }
+    }
+
+    private bool ProbeDue()
+    {
+        if (_decision is null) return true; // the first probe
+        if (_decision.Status == WiringStatus.ProbeFailed && _secondsSinceProbeEnd >= SafetyLimits.ProbeRetrySeconds) return true;
+        return _reprobeWanted && _secondsSinceProbeStart >= SafetyLimits.ReprobeMinIntervalSeconds;
+    }
+
+    private void SetDecision(WiringDecision decision)
+    {
+        var old = _decision;
+        _decision = decision;
+        _monitor.Reset(); // roles changed: per-channel counters belong to the old roles
+        _pumpStopped = false;
+
+        bool changed = old is null || old.Status != decision.Status || old.Message != decision.Message
+            || !SameRoles(old.Effective, decision.Effective);
+        if (changed)
+            Log?.Invoke($"Kablo kararı: {decision.Status}; " +
+                string.Join(", ", decision.Effective.OrderBy(r => r.Key).Select(r => $"{r.Key}={r.Value}")) +
+                (decision.Message.Length > 0 ? $" — {decision.Message}" : ""));
+    }
+
+    /// <summary>The roles the engine runs with: the decision (or, before it, the saved/legacy roles),
+    /// completed with the default role for any channel it doesn't name.</summary>
+    private Dictionary<string, ChannelRole> EffectiveRoles(IReadOnlyList<string> ids, AppSettings? settings)
+    {
+        var roles = new Dictionary<string, ChannelRole>();
+        var source = _decision?.Effective ?? settings?.ChannelAssignments;
+        if (source is not null)
+            foreach (var (id, role) in source) roles[id] = role;
+
+        foreach (var id in ids)
+        {
+            if (roles.ContainsKey(id)) continue;
+            roles[id] = ProbeOf(id) is ProbeClass probe
+                ? WiringPlanner.DefaultAssignment(new Dictionary<string, ProbeClass> { [id] = probe })[id]
+                : ChannelRoles.LegacyRoleOf(id);
+        }
+        return roles;
+    }
+
+    private ProbeClass? ProbeOf(string id) =>
+        _lastProbe is not null && _lastProbe.TryGetValue(id, out var probe) ? probe : null;
+
+    private WiringState WiringStateOf(IReadOnlyDictionary<string, ChannelRole> roles)
+    {
+        bool probing = _probe is not null || _decision is null;
+        var status = _decision?.Status ?? WiringStatus.Match;
+        return new WiringState(
+            probing,
+            status,
+            status is WiringStatus.Mismatch or WiringStatus.PumpMissing,
+            !probing && _decision?.CanConfirm == true,
+            _decision?.Message ?? "",
+            roles,
+            _lastProbe ?? new Dictionary<string, ProbeClass>());
+    }
+
+    /// <summary>"Doğru, kaydet": saves the roles the engine runs with and clears the warning.</summary>
+    public void ConfirmWiring()
+    {
+        if (_shutDown || _probe is not null || _decision is not { CanConfirm: true }) return;
+
+        var settings = _settings();
+        var roles = EffectiveRoles(ChannelIds(), settings);
+        settings.ChannelAssignments = new Dictionary<string, ChannelRole>(roles);
+        SetDecision(new WiringDecision(WiringStatus.Match, new Dictionary<string, ChannelRole>(roles), false, ""));
+        SettingsChanged?.Invoke();
+    }
+
+    /// <summary>"Elle düzelt": saves one header's role if the last probe allows it, and re-decides against that probe.</summary>
+    public bool TrySetRole(string channelId, ChannelRole role)
+    {
+        if (_shutDown || !Enum.IsDefined(role)) return false;
+        var ids = ChannelIds();
+        if (!ids.Contains(channelId)) return false;
+        if (!ManualRoleRules.Allowed(ProbeOf(channelId) ?? ProbeClass.Unknown).Contains(role)) return false;
+
+        var settings = _settings();
+        var saved = settings.ChannelAssignments is { } current
+            ? new Dictionary<string, ChannelRole>(current)
+            : EffectiveRoles(ids, settings);
+        saved[channelId] = role;
+        settings.ChannelAssignments = saved;
+
+        if (_lastProbe is not null) SetDecision(WiringPlanner.Decide(_lastProbe, saved));
+        else _monitor.Reset();
+        Log?.Invoke($"{channelId} rolü elle {role} yapıldı.");
+        SettingsChanged?.Invoke();
+        return true;
+    }
+
+    private static bool SameRoles(IReadOnlyDictionary<string, ChannelRole> a, IReadOnlyDictionary<string, ChannelRole> b) =>
+        a.Count == b.Count && a.All(r => b.TryGetValue(r.Key, out var role) && role == r.Value);
+
+    // ---- Fans ----
+
+    private double Target(
+        string id, ChannelRole role, bool pumpProtected, FanReading? reading, AppSettings settings,
+        double? cpuFan, double? gpuFan, SafetyState safety, bool full, double seconds)
+    {
+        if (full)
+        {
+            ResetRegulator(id, 100);
+            return 100;
+        }
+
+        double target;
+        try
+        {
+            if (role == ChannelRole.Pump)
+            {
+                target = Math.Clamp((double)settings.PumpPercent, SafetyLimits.PumpMin, 100);
+            }
+            else
+            {
+                var regulator = RegulatorFor(id, role, reading);
+                regulator.Curve = CurveFor(role, settings).Sanitized(ChannelRoles.MinPercent(role));
+
+                if (cpuFan is not double cpu)
+                {
+                    target = regulator.Current; // brief gap before CpuLost: hold
+                }
+                else
+                {
+                    double temp = role == ChannelRole.Case
+                        && settings.CaseFanSource == CaseFanSource.MaxCpuGpu
+                        && !safety.GpuLost
+                        && gpuFan is double gpu
+                            ? Math.Max(cpu, gpu)
+                            : cpu;
+                    target = regulator.Update(temp, seconds);
+                }
+            }
+        }
+        catch
+        {
+            target = double.NaN; // broken curve: fail safe below
+        }
+
+        if (!double.IsFinite(target))
+        {
+            ResetRegulator(id, 100);
+            return 100;
+        }
+        return pumpProtected ? Math.Max(target, SafetyLimits.PumpMin) : target;
+    }
+
+    private void Send(string id, double percent)
+    {
+        try
+        {
+            _fans.Set(id, percent);
+            _commanded[id] = percent;
+        }
+        catch { /* one failing channel never stops the others */ }
+    }
+
+    private ChannelRegulator RegulatorFor(string id, ChannelRole role, FanReading? reading)
+    {
+        if (_regulators.TryGetValue(id, out var entry) && entry.Role == role) return entry.Regulator;
+
+        // New channel or new role: start from what the channel runs at now, so it ramps instead of jumping.
+        double min = ChannelRoles.MinPercent(role);
+        var regulator = new ChannelRegulator(BuiltInFanModes.Default(FanMode.Balanced).Radiator, min);
+        double start = _commanded.TryGetValue(id, out var sent) ? sent
+            : reading?.Percent is double p && double.IsFinite(p) ? p
+            : min;
+        regulator.Reset(Math.Clamp(start, min, 100));
+        _regulators[id] = (role, regulator);
+        return regulator;
+    }
+
+    private void ResetRegulator(string id, double percent)
+    {
+        if (_regulators.TryGetValue(id, out var entry)) entry.Regulator.Reset(percent);
+    }
+
+    private void ResetRegulators(double percent)
+    {
+        foreach (var (_, regulator) in _regulators.Values) regulator.Reset(percent);
+    }
+
+    private static FanCurve CurveFor(ChannelRole role, AppSettings settings)
+    {
+        var defaults = BuiltInFanModes.Default(settings.FanMode);
+        var curves = settings.FanModes?.GetValueOrDefault(settings.FanMode);
+        var curve = role == ChannelRole.Case ? curves?.Case : curves?.Radiator;
+        if (curve?.Points is { Count: > 0 }) return curve;
+        return role == ChannelRole.Case ? defaults.Case : defaults.Radiator;
+    }
+
+    // ---- Settings, resume, shutdown ----
+
+    /// <summary>Applies the power mode and the light.</summary>
+    public void ApplySettings()
     {
         if (_shutDown) return;
         var settings = _settings();
@@ -151,6 +447,27 @@ public sealed class ControlEngine
             TryApplyStaticLight();
         }
     }
+
+    /// <summary>After sleep: fresh averages and regulators. The wiring is not re-probed (cables don't change in sleep).</summary>
+    public void OnResume()
+    {
+        if (_shutDown) return;
+        _cpuFan.Reset();
+        _gpuFan.Reset();
+        _lastCpuAvg = null;
+        _regulators.Clear();
+        ApplySettings();
+    }
+
+    public void Shutdown()
+    {
+        if (_shutDown) return;
+        _shutDown = true;
+        try { _fans.ReleaseAll(); } catch { /* best effort on exit */ }
+        try { _rgb.RestoreBackup(); } catch { /* best effort on exit */ }
+    }
+
+    // ---- Light (interim; Task 8 replaces it with the light EMA, zones and fade) ----
 
     /// <summary>Static/Breathing/Off are one-shot; when the send fails they are retried (at most every 5 s) until one succeeds.</summary>
     private void TryApplyStaticLight()
@@ -174,102 +491,6 @@ public sealed class ControlEngine
         if (!_staticLightPending) return;
         _secondsSinceStaticTry += seconds;
         if (_secondsSinceStaticTry >= StaticRetrySeconds) TryApplyStaticLight();
-    }
-
-    public void OnResume()
-    {
-        if (_shutDown) return;
-        _cpuAverage = new ExponentialAverage(AverageTimeConstantSeconds);
-        _gpuAverage = new ExponentialAverage(AverageTimeConstantSeconds);
-        _lastCpuAvg = null;
-        _regulators.Clear();
-        ApplyActiveProfile();
-    }
-
-    public void Shutdown()
-    {
-        if (_shutDown) return;
-        _shutDown = true;
-        try { _fans.ReleaseAll(); } catch { /* best effort on exit */ }
-        try { _rgb.RestoreBackup(); } catch { /* best effort on exit */ }
-    }
-
-    private double Target(
-        string id, ChannelRole role, FanReading? reading, AppSettings settings,
-        double? cpuAvg, double? gpuAvg, SafetyState safety, bool fullSpeed, double seconds)
-    {
-        var regulator = RegulatorFor(id, role, reading);
-        double target;
-        try
-        {
-            if (fullSpeed)
-            {
-                regulator.Reset(100);
-                return 100;
-            }
-
-            if (role == ChannelRole.Pump)
-                return Math.Clamp((double)settings.PumpPercent, SafetyLimits.PumpMin, 100);
-
-            regulator.Curve = CurveFor(role, settings).Sanitized(ChannelRoles.MinPercent(role));
-
-            if (cpuAvg is not double cpu)
-            {
-                target = regulator.Current; // brief gap before CpuLost: hold
-            }
-            else
-            {
-                double temp = role == ChannelRole.Case
-                    && settings.CaseFanSource == CaseFanSource.MaxCpuGpu
-                    && !safety.GpuLost
-                    && gpuAvg is double gpu
-                        ? Math.Max(cpu, gpu)
-                        : cpu;
-                target = regulator.Update(temp, seconds);
-            }
-        }
-        catch
-        {
-            target = double.NaN; // broken curve: fail safe below
-        }
-
-        if (!double.IsFinite(target))
-        {
-            regulator.Reset(100);
-            return 100;
-        }
-        return target;
-    }
-
-    private ChannelRegulator RegulatorFor(string id, ChannelRole role, FanReading? reading)
-    {
-        if (_regulators.TryGetValue(id, out var regulator)) return regulator;
-
-        double min = ChannelRoles.MinPercent(role);
-        regulator = new ChannelRegulator(BuiltInFanModes.Default(FanMode.Balanced).Radiator, min);
-        double start = reading?.Percent is double p && double.IsFinite(p) ? Math.Clamp(p, min, 100) : min;
-        regulator.Reset(start);
-        _regulators[id] = regulator;
-        return regulator;
-    }
-
-    private bool IsManaged(string id, ChannelRole role, FanReading? reading)
-    {
-        if (role != ChannelRole.Case) return true;
-        if (_managedCaseChannels.Contains(id)) return true;
-        if (reading?.Rpm is not > 0) return false;
-
-        _managedCaseChannels.Add(id); // newly spinning fan on an empty header: manage it like the case fans
-        return true;
-    }
-
-    private static FanCurve CurveFor(ChannelRole role, AppSettings settings)
-    {
-        var defaults = BuiltInFanModes.Default(settings.FanMode);
-        var curves = settings.FanModes.GetValueOrDefault(settings.FanMode);
-        var curve = role == ChannelRole.Case ? curves?.Case : curves?.Radiator;
-        if (curve?.Points is { Count: > 0 }) return curve;
-        return role == ChannelRole.Case ? defaults.Case : defaults.Radiator;
     }
 
     private bool UpdateGauge(AppSettings settings, double? cpuAvg, double seconds)
@@ -308,12 +529,7 @@ public sealed class ControlEngine
         }
     }
 
-    private Rgb? LightColorOf(AppSettings settings) => settings.Light.Effect switch
-    {
-        LightEffect.TemperatureGauge => _lastSentColor,
-        LightEffect.Off => null,
-        _ => settings.Light.Color,
-    };
+    // ---- Helpers ----
 
     private bool RgbIsAvailable()
     {
@@ -336,7 +552,7 @@ public sealed class ControlEngine
 
     private IReadOnlyList<string> ChannelIds()
     {
-        try { return _fans.Channels ?? []; }
+        try { return _fans.Channels?.Distinct().ToList() ?? []; }
         catch { return []; }
     }
 
@@ -345,5 +561,8 @@ public sealed class ControlEngine
 
     private EngineState EmptyState() => new(
         new SensorSnapshot(null, null, null, null, [], []),
-        null, null, new SafetyState(false, false, false), [], null, "", false);
+        null, null, new SafetyState(false, false, false), [],
+        new WiringState(_probe is not null || _decision is null, _decision?.Status ?? WiringStatus.Match, false, false, "",
+            new Dictionary<string, ChannelRole>(), new Dictionary<string, ProbeClass>()),
+        false, FanMode.Balanced, PowerMode.Balanced, false);
 }

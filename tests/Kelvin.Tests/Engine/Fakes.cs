@@ -4,21 +4,37 @@ using Kelvin.Core.Settings;
 
 namespace Kelvin.Tests.Engine;
 
-internal sealed class FakeSensors : ISensorSource
+internal sealed class FakeSensors(FakeFans? fans = null) : ISensorSource
 {
+    /// <summary>The percent a channel is assumed to run at before Kelvin commands it (BIOS control).</summary>
+    public const double BiosPercent = 50;
+
     public double? Cpu { get; set; } = 60;
     public double? Gpu { get; set; } = 50;
     public Dictionary<string, double?> Rpm { get; } = new();
     public Dictionary<string, double?> Percent { get; } = new();
     public bool Throw { get; set; }
 
+    /// <summary>
+    /// When set (and the sensors know the fans), the RPM of every fan channel is modelled from the
+    /// percent last commanded to it, so tests can describe what is physically plugged into each header.
+    /// </summary>
+    public Func<string, double, double?>? RpmFor { get; set; }
+
     public SensorSnapshot Read()
     {
         if (Throw) throw new InvalidOperationException("sensor read failed");
-        var fans = Rpm.Keys.Union(Percent.Keys)
-            .Select(id => new FanReading(id, Rpm.GetValueOrDefault(id), Percent.GetValueOrDefault(id)))
+        var modelled = RpmFor is not null && fans is not null ? fans.Channels : [];
+        var fanReadings = modelled.Union(Rpm.Keys).Union(Percent.Keys)
+            .Select(id => new FanReading(id, RpmOf(id), Percent.GetValueOrDefault(id)))
             .ToList();
-        return new SensorSnapshot(Cpu, Gpu, 10, 5, fans, []);
+        return new SensorSnapshot(Cpu, Gpu, 10, 5, fanReadings, []);
+    }
+
+    private double? RpmOf(string id)
+    {
+        if (RpmFor is null || fans is null || !fans.Channels.Contains(id)) return Rpm.GetValueOrDefault(id);
+        return RpmFor(id, fans.Last.TryGetValue(id, out var commanded) ? commanded : BiosPercent);
     }
 }
 

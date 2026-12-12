@@ -1,6 +1,8 @@
 using Kelvin.Core.Engine;
-using Kelvin.Core.Lighting;
+using Kelvin.Core.Fans;
+using Kelvin.Core.Safety;
 using Kelvin.Core.Settings;
+using Kelvin.Core.Wiring;
 
 namespace Kelvin.Tests.Engine;
 
@@ -10,26 +12,55 @@ public class ControlEngineTests
     private const string Pump = "Pump Fan";
     private const string Case1 = "System Fan #1";
     private const string Case2 = "System Fan #2";
-    private const string Case3 = "System Fan #3";
 
-    private readonly FakeSensors _sensors = new();
-    private readonly FakeFans _fans = new(Cpu, Pump, Case1, Case2, Case3);
+    /// <summary>The probe starts on tick 1 (all to 100) and reads 6 s of RPM on ticks 2–7; tick 7 applies the decision.</summary>
+    private const int ProbeTicks = SafetyLimits.ProbeSeconds + 1;
+
+    private readonly FakeFans _fans = new(Cpu, Pump, Case1, Case2);
+    private readonly FakeSensors _sensors;
     private readonly FakeRgb _rgb = new();
     private readonly FakePower _power = new();
     private readonly AppSettings _settings = AppSettings.CreateDefault();
+    private bool _settingsBroken;
 
     public ControlEngineTests()
     {
-        _sensors.Rpm[Cpu] = 1200;
-        _sensors.Rpm[Pump] = 2500;
-        _sensors.Rpm[Case1] = 800;
-        _sensors.Rpm[Case2] = 0;
-        _sensors.Rpm[Case3] = 0;
+        _sensors = new FakeSensors(_fans) { Cpu = 60, Gpu = 50 };
     }
 
-    private ControlEngine Engine() => new(_sensors, _fans, _rgb, _power, () => _settings);
+    // Hardware as measured on 12.12: pump ~3850 at 100% (~2000 at 30%), radiator fans ~1945 at 100%.
+    private static double PumpRpm(double percent) => 2000 + 1850 * Math.Clamp((percent - 30) / 70, 0, 1);
+    private static double RadiatorRpm(double percent) => 19.45 * percent;
+    private static double CaseRpm(double percent) => 12 * percent;
 
-    private Profile Active => _settings.Profiles.Single(p => p.Name == _settings.ActiveProfile);
+    /// <summary>Today's real machine: pump on "CPU Fan", radiator fans on "Pump Fan".</summary>
+    private void TodaysWiring() => _sensors.RpmFor = (id, p) => id switch
+    {
+        Cpu => PumpRpm(p),
+        Pump => RadiatorRpm(p),
+        Case1 => CaseRpm(p),
+        _ => 0,
+    };
+
+    private void CorrectWiring() => _sensors.RpmFor = (id, p) => id switch
+    {
+        Cpu => RadiatorRpm(p),
+        Pump => PumpRpm(p),
+        Case1 => CaseRpm(p),
+        _ => 0,
+    };
+
+    /// <summary>The roles a migrated 1.0 settings file carries.</summary>
+    private void LegacySaved() => _settings.ChannelAssignments = new()
+    {
+        [Cpu] = ChannelRole.Radiator,
+        [Pump] = ChannelRole.Pump,
+        [Case1] = ChannelRole.Case,
+        [Case2] = ChannelRole.Case,
+    };
+
+    private ControlEngine Engine() => new(_sensors, _fans, _rgb, _power,
+        () => _settingsBroken ? throw new InvalidOperationException("bad settings") : _settings);
 
     private static EngineState Run(ControlEngine engine, int ticks)
     {
@@ -38,433 +69,691 @@ public class ControlEngineTests
         return state;
     }
 
-    private List<(string Id, double Percent)> CallsOfTick(ControlEngine engine)
+    private List<(string Id, double Percent)> CallsOfTick(ControlEngine engine, out EngineState state)
     {
         int before = _fans.Calls.Count;
-        engine.Tick(1);
+        state = engine.Tick(1);
         return _fans.Calls.Skip(before).ToList();
     }
 
+    private static ChannelState Channel(EngineState state, string id) => state.Channels.Single(c => c.Id == id);
+
+    // 1
     [Fact]
-    public void Tick_ChannelState_MarksOnlyManagedChannels()
+    public void Engine_FirstTicks_ProbeAllChannelsAtFullSpeed()
     {
-        _sensors.Cpu = 50;
-        var state = Run(Engine(), 2);
-
-        Assert.False(state.Channels.Single(c => c.Id == Case3).Managed);
-        Assert.True(state.Channels.Single(c => c.Id == Cpu).Managed);
-        Assert.True(state.Channels.Single(c => c.Id == Pump).Managed);
-        Assert.True(state.Channels.Single(c => c.Id == Case1).Managed);
-    }
-
-    [Fact]
-    public void Tick_Normal_SetsRadiatorFromCurve()
-    {
-        _sensors.Cpu = 75;
-        var state = Run(Engine(), 20);
-
-        Assert.Equal(55, _fans.Last[Cpu], 3);
-        Assert.Equal(55, state.Channels.Single(c => c.Id == Cpu).TargetPercent, 3);
-        Assert.Equal(75, state.CpuAvgC!.Value, 3);
-    }
-
-    [Fact]
-    public void Tick_PumpAlwaysProfileValue()
-    {
-        _settings.ActiveProfile = BuiltInProfiles.Quiet;
+        LegacySaved();
+        CorrectWiring();
+        _sensors.Cpu = 40; // the curves would want far less than 100
         var engine = Engine();
 
-        for (int i = 0; i < 5; i++)
+        for (int tick = 1; tick < ProbeTicks; tick++)
         {
-            var calls = CallsOfTick(engine);
-            Assert.Equal(100, calls.Single(c => c.Id == Pump).Percent);
+            var calls = CallsOfTick(engine, out var state);
+            Assert.Equal(_fans.Channels.Order(), calls.Select(c => c.Id).Order());
+            Assert.All(calls, c => Assert.Equal(100, c.Percent));
+            Assert.True(state.Wiring.Probing, $"tick {tick}");
         }
 
-        Active.PumpPercent = 80;
-        Assert.Equal(80, CallsOfTick(engine).Single(c => c.Id == Pump).Percent);
-
-        Active.PumpPercent = 50; // below the safety floor
-        Assert.Equal(80, CallsOfTick(engine).Single(c => c.Id == Pump).Percent);
+        var done = engine.Tick(1);
+        Assert.False(done.Wiring.Probing);
+        Assert.Equal(WiringStatus.Match, done.Wiring.Status);
+        Assert.Equal(ProbeClass.PumpLike, done.Wiring.Probe[Pump]);
+        Assert.Equal(ProbeClass.Fan, done.Wiring.Probe[Cpu]);
+        Assert.Equal(ProbeClass.Empty, done.Wiring.Probe[Case2]);
     }
 
+    // 2
     [Fact]
-    public void Tick_Emergency_AllChannels100Immediately()
+    public void Engine_TodaysMiswiring_RaisesCableWarningAndProtectsPump()
     {
-        _sensors.Cpu = 96;
-        var engine = Engine();
-
-        Run(engine, 2);
-        Assert.True(_fans.Last[Cpu] < 100);
-
-        var calls = CallsOfTick(engine);
-        Assert.Equal(new[] { Cpu, Pump, Case1 }, calls.Select(c => c.Id).OrderBy(id => id));
-        Assert.All(calls, c => Assert.Equal(100, c.Percent));
-        Assert.True(engine.Tick(1).Safety.Emergency);
-    }
-
-    [Fact]
-    public void Tick_Emergency_ReturnsToCurveSmoothly()
-    {
-        _sensors.Cpu = 96;
-        var engine = Engine();
-        Run(engine, 3);
-
+        LegacySaved();
+        TodaysWiring();
         _sensors.Cpu = 60;
-        Run(engine, 6); // average falls below 88, emergency released
-
-        Assert.False(engine.Tick(1).Safety.Emergency);
-        Assert.True(_fans.Last[Cpu] < 100);
-        Assert.True(_fans.Last[Cpu] >= 60, "ramps down at most 5%/s, no jump to the curve");
-    }
-
-    [Fact]
-    public void Tick_CpuLost_AllChannels100()
-    {
         var engine = Engine();
-        Run(engine, 3);
 
-        _sensors.Cpu = null;
-        Run(engine, 2);
-        Assert.True(_fans.Last[Cpu] < 100);
+        var state = Run(engine, ProbeTicks - 1);
+        Assert.Equal(100, _fans.Last[Pump]); // the probe ran it at full speed
 
-        var calls = CallsOfTick(engine);
-        Assert.Equal(3, calls.Count);
-        Assert.All(calls, c => Assert.Equal(100, c.Percent));
+        int from = _fans.Calls.Count;
+        state = engine.Tick(1); // the probe completes and its decision applies
+        Assert.True(state.Wiring.CableWarning);
+        Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
+        Assert.True(state.Wiring.CanConfirm);
+        Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Cpu]);
+        Assert.Equal(ChannelRole.Radiator, state.Wiring.Effective[Pump]);
+        Assert.Equal(ChannelRole.Radiator, _settings.ChannelAssignments![Cpu]); // saved stays until confirmed
+
+        state = Run(engine, 60);
+
+        Assert.True(state.Wiring.CableWarning);
+        Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"CPU Fan at {c.Percent}"));
+
+        var pumpHeader = _fans.Calls.Skip(from).Where(c => c.Id == Pump).Select(c => c.Percent).ToList();
+        double previous = 100;
+        foreach (var percent in pumpHeader)
+        {
+            Assert.True(previous - percent <= 2 + 1e-9, $"fell {previous - percent} in one second");
+            previous = percent;
+        }
+        // Dengeli radiator curve at 60 °C: 25 + 10 * 10/15
+        Assert.Equal(25 + 10 * (10 / 15.0), pumpHeader[^1], 3);
     }
 
+    // 3
     [Fact]
-    public void Tick_CpuMissingBeforeLost_HoldsCurrent()
+    public void Engine_ConfirmWiring_SavesAndClearsWarning()
     {
-        _sensors.Cpu = 75;
+        LegacySaved();
+        TodaysWiring();
         var engine = Engine();
-        Run(engine, 3);
-        double before = _fans.Last[Cpu];
+        int changed = 0;
+        engine.SettingsChanged += () => changed++;
+        Run(engine, ProbeTicks);
 
-        _sensors.Cpu = null;
-        engine.Tick(1);
+        engine.ConfirmWiring();
 
-        Assert.Equal(before, _fans.Last[Cpu], 3);
-    }
+        Assert.Equal(1, changed);
+        Assert.Equal(new Dictionary<string, ChannelRole>
+        {
+            [Cpu] = ChannelRole.Pump,
+            [Pump] = ChannelRole.Radiator,
+            [Case1] = ChannelRole.Case,
+            [Case2] = ChannelRole.Empty,
+        }, _settings.ChannelAssignments);
 
-    [Fact]
-    public void Tick_SensorReadThrows_TreatedAsMissing()
-    {
-        _sensors.Throw = true;
-        var state = Run(Engine(), 3);
-
-        Assert.True(state.Safety.CpuLost);
-        Assert.Null(state.CpuAvgC);
-        Assert.All(new[] { Cpu, Pump, Case1 }, id => Assert.Equal(100, _fans.Last[id]));
-    }
-
-    [Theory]
-    [InlineData(double.NegativeInfinity)]
-    [InlineData(double.PositiveInfinity)]
-    [InlineData(double.NaN)]
-    public void Tick_CpuNonFinite_TreatedAsLost_AllChannels100(double cpu)
-    {
-        _sensors.Cpu = cpu;
-        var state = Run(Engine(), 3);
-
-        Assert.True(state.Safety.CpuLost);
-        Assert.All(new[] { Cpu, Pump, Case1 }, id => Assert.Equal(100, _fans.Last[id]));
-    }
-
-    [Fact]
-    public void Tick_NullChannelNames_StillControlsEveryManagedChannel()
-    {
-        _settings.ChannelNames = null!;
-        _sensors.Cpu = 75;
-        var state = Run(Engine(), 20);
-
-        Assert.Equal(55, _fans.Last[Cpu], 3); // normal curve control, no abort mid-loop
-        Assert.True(_fans.Last.ContainsKey(Pump));
-        Assert.True(_fans.Last.ContainsKey(Case1));
-        Assert.Equal(Cpu, state.Channels.Single(c => c.Id == Cpu).DisplayName);
-    }
-
-    [Fact]
-    public void Tick_SettingsThrows_AllChannels100()
-    {
-        var engine = new ControlEngine(_sensors, _fans, _rgb, _power, () => throw new InvalidOperationException("bad settings"));
-        engine.Tick(1);
-
-        Assert.All(_fans.Channels, id => Assert.Equal(100, _fans.Last[id]));
-    }
-
-    [Fact]
-    public void Tick_FaultThenRecovery_RampsDownFrom100()
-    {
-        bool broken = false;
-        var engine = new ControlEngine(_sensors, _fans, _rgb, _power,
-            () => broken ? throw new InvalidOperationException("bad settings") : _settings);
-        Run(engine, 5); // CPU 60 → radiator well below 100
-
-        broken = true;
-        engine.Tick(1);
+        var state = Run(engine, 40);
+        Assert.False(state.Wiring.CableWarning);
+        Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+        Assert.False(state.Wiring.CanConfirm);
+        Assert.False(state.Wiring.Probing);
+        Assert.Equal(ChannelRole.Pump, Channel(state, Cpu).Role);
         Assert.Equal(100, _fans.Last[Cpu]);
-
-        broken = false;
-        engine.Tick(1);
-        Assert.Equal(95, _fans.Last[Cpu], 3); // 5%/s ramp, no jump back to the curve
     }
 
     [Fact]
-    public void Tick_NullProfileCurves_AllChannels100()
+    public void Engine_ConfirmWiring_WithoutProposal_DoesNothing()
     {
-        Active.Curves = null!;
-        Engine().Tick(1);
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        int changed = 0;
+        engine.SettingsChanged += () => changed++;
+        Run(engine, ProbeTicks); // Match: nothing to confirm
 
-        Assert.All(_fans.Channels, id => Assert.Equal(100, _fans.Last[id]));
+        engine.ConfirmWiring();
+
+        Assert.Equal(0, changed);
+    }
+
+    // 4
+    [Fact]
+    public void Engine_TrySetRole_PumpLikeToCase_Rejected()
+    {
+        LegacySaved();
+        TodaysWiring();
+        var engine = Engine();
+        int changed = 0;
+        engine.SettingsChanged += () => changed++;
+        Run(engine, ProbeTicks);
+
+        Assert.False(engine.TrySetRole(Cpu, ChannelRole.Case));
+        Assert.False(engine.TrySetRole(Cpu, ChannelRole.Radiator));
+        Assert.False(engine.TrySetRole(Cpu, ChannelRole.Empty));
+
+        Assert.Equal(0, changed);
+        Assert.Equal(ChannelRole.Radiator, _settings.ChannelAssignments![Cpu]);
+        var state = engine.Tick(1);
+        Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Cpu]);
+        Assert.Equal(100, _fans.Last[Cpu]);
     }
 
     [Fact]
-    public void Tick_GpuLost_CaseFollowsCpu()
+    public void Engine_TrySetRole_ValidManualFix_SavesAndClearsWarningWhenMatch()
     {
-        _sensors.Cpu = 60;
-        _sensors.Gpu = null;
-        var state = Run(Engine(), 10);
+        LegacySaved();
+        TodaysWiring();
+        var engine = Engine();
+        int changed = 0;
+        engine.SettingsChanged += () => changed++;
+        Run(engine, ProbeTicks);
 
-        // Dengeli case curve: 50→30, 65→40 → 60 °C ≈ 36.67
-        Assert.Equal(30 + 10 * (10 / 15.0), _fans.Last[Case1], 3);
-        Assert.True(state.Safety.GpuLost);
+        Assert.True(engine.TrySetRole(Cpu, ChannelRole.Pump));
+        Assert.True(engine.Tick(1).Wiring.CableWarning); // "Pump Fan" is still saved as Pump but carries fans
+
+        Assert.True(engine.TrySetRole(Pump, ChannelRole.Radiator));
+        var state = engine.Tick(1);
+
+        Assert.Equal(2, changed);
+        Assert.False(state.Wiring.CableWarning);
+        Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+        Assert.Equal(ChannelRole.Pump, _settings.ChannelAssignments![Cpu]);
+        Assert.Equal(ChannelRole.Radiator, _settings.ChannelAssignments[Pump]);
     }
 
     [Fact]
-    public void Tick_CaseFollowsMaxCpuGpu()
+    public void Engine_TrySetRole_UnknownChannel_Rejected()
     {
-        _sensors.Cpu = 60;
-        _sensors.Gpu = 75;
-        Run(Engine(), 15);
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks);
 
-        Assert.Equal(60, _fans.Last[Case1], 3);
+        Assert.False(engine.TrySetRole("System Fan #9", ChannelRole.Case));
+        Assert.False(_settings.ChannelAssignments!.ContainsKey("System Fan #9"));
+    }
+
+    // 5
+    [Fact]
+    public void Engine_ProbeFailed_AllFullAndRetriesAfter30s()
+    {
+        LegacySaved();
+        _sensors.RpmFor = (_, _) => null; // no tachometer reading at all
+        _sensors.Cpu = 40;
+        var engine = Engine();
+
+        var state = Run(engine, ProbeTicks);
+        Assert.Equal(WiringStatus.ProbeFailed, state.Wiring.Status);
+        Assert.False(state.Wiring.Probing);
+        Assert.False(state.Wiring.CableWarning);
+        Assert.Equal("Fan girişleri ölçülemedi — fanlar %100.", state.Wiring.Message);
+
+        for (int second = 1; second < SafetyLimits.ProbeRetrySeconds; second++)
+        {
+            var calls = CallsOfTick(engine, out state);
+            Assert.False(state.Wiring.Probing, $"retried after {second} s");
+            Assert.NotEmpty(calls);
+            Assert.All(calls, c => Assert.Equal(100, c.Percent));
+        }
+
+        state = engine.Tick(1);
+        Assert.True(state.Wiring.Probing);
+
+        CorrectWiring(); // the tachometers come back: the retry succeeds
+        state = Run(engine, SafetyLimits.ProbeSeconds);
+        Assert.False(state.Wiring.Probing);
+        Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+    }
+
+    // 6
+    [Fact]
+    public void Engine_RuntimeSuspect_FullThenReprobe()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 40);
+        Assert.True(_fans.Last[Case1] < 100);
+
+        // A pump-like RPM shows up on a case header.
+        var correct = _sensors.RpmFor!;
+        _sensors.RpmFor = (id, p) => id == Case1 ? 3850 : correct(id, p);
+        var state = engine.Tick(1);
+
+        Assert.Equal(100, _fans.Last[Case1]);
+        Assert.True(state.Wiring.Probing);
+
+        _sensors.RpmFor = correct; // it was a glitch: the re-probe matches again
+        state = Run(engine, SafetyLimits.ProbeSeconds);
+        Assert.False(state.Wiring.Probing);
+        Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+
+        Run(engine, 3);
+        _sensors.RpmFor = (id, p) => id == Case2 ? 3850 : correct(id, p);
+        // The re-probe started 9 s ago: a second suspect holds its channel at 100 but does not re-probe yet.
+        for (int sinceReprobe = 9 + 1; sinceReprobe < SafetyLimits.ReprobeMinIntervalSeconds; sinceReprobe++)
+        {
+            state = engine.Tick(1);
+            Assert.False(state.Wiring.Probing, $"re-probed {sinceReprobe} s after the last one");
+            Assert.Equal(100, _fans.Last[Case2]);
+        }
+
+        state = engine.Tick(1);
+        Assert.True(state.Wiring.Probing);
     }
 
     [Fact]
-    public void Tick_CaseCpuOnly_IgnoresGpu()
+    public void Engine_PumpMissing_SavedPumpFullAndNoReprobeLoop()
     {
-        _settings.CaseFanSource = CaseFanSource.CpuOnly;
-        _sensors.Cpu = 60;
-        _sensors.Gpu = 75;
-        Run(Engine(), 15);
-
-        Assert.Equal(30 + 10 * (10 / 15.0), _fans.Last[Case1], 3);
-    }
-
-    [Fact]
-    public void Tick_NewSpinningChannel_GetsCaseCurve()
-    {
+        LegacySaved();
+        _sensors.RpmFor = (id, p) => id is Cpu or Pump ? RadiatorRpm(p) : CaseRpm(p); // no pump tachometer anywhere
+        _settings.PumpPercent = 80; // the saved pump header still runs at 100
         var engine = Engine();
         int changed = 0;
         engine.SettingsChanged += () => changed++;
 
-        Run(engine, 2);
-        Assert.DoesNotContain(_fans.Calls, c => c.Id == Case2);
-        Assert.False(Active.Curves.ContainsKey(Case2));
+        var state = Run(engine, ProbeTicks);
+        Assert.Equal(WiringStatus.PumpMissing, state.Wiring.Status);
+        Assert.True(state.Wiring.CableWarning);
+        Assert.False(state.Wiring.CanConfirm);
+        Assert.Equal("Pompa bulunamadı — pompa kablosunu kontrol et.", state.Wiring.Message);
 
-        _sensors.Rpm[Case2] = 900;
-        Run(engine, 2);
+        engine.ConfirmWiring(); // no proposal to confirm
+        Assert.Equal(0, changed);
 
-        Assert.Contains(_fans.Calls, c => c.Id == Case2);
-        Assert.Equal(Active.Curves[Case1].Points, Active.Curves[Case2].Points);
-        Assert.NotSame(Active.Curves[Case1], Active.Curves[Case2]);
+        // The saved pump header reads like a fan at ≥80%; the probe already said so, so no re-probe loop.
+        for (int i = 0; i < 90; i++)
+        {
+            state = engine.Tick(1);
+            Assert.False(state.Wiring.Probing, $"re-probed at {i} s");
+            Assert.True(state.Wiring.CableWarning);
+            Assert.Equal(100, _fans.Last[Pump]);
+        }
+    }
+
+    // 7 (Review Focus 4)
+    [Fact]
+    public void Engine_ReprobeMatchingSaved_ClearsCableWarning()
+    {
+        LegacySaved();
+        TodaysWiring();
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks + 40);
+        Assert.True(state.Wiring.CableWarning);
+
+        CorrectWiring(); // the user fixes the cables while Kelvin runs
+
+        for (int i = 0; i < 30; i++) state = engine.Tick(1);
+
+        Assert.False(state.Wiring.Probing);
+        Assert.False(state.Wiring.CableWarning);
+        Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+        Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Pump]);
+        Assert.Equal(ChannelRole.Radiator, state.Wiring.Effective[Cpu]);
+        Assert.Equal(ChannelRole.Radiator, _settings.ChannelAssignments![Cpu]); // nothing was saved
+        Assert.Equal(ProbeClass.PumpLike, state.Wiring.Probe[Pump]);
+    }
+
+    // 8 (Review Focus 5)
+    [Fact]
+    public void Engine_EmergencyDuringProbe_StaysFullAndProbeCompletes()
+    {
+        LegacySaved();
+        TodaysWiring();
+        _sensors.Cpu = 96;
+        var engine = Engine();
+
+        EngineState state = null!;
+        for (int tick = 1; tick <= ProbeTicks; tick++)
+        {
+            var calls = CallsOfTick(engine, out state);
+            Assert.All(calls, c => Assert.Equal(100, c.Percent));
+        }
+
+        Assert.True(state.Safety.Emergency);
+        Assert.False(state.Wiring.Probing);
+        Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
+        Assert.Equal(ProbeClass.PumpLike, state.Wiring.Probe[Cpu]);
+        Assert.Equal(ProbeClass.Fan, state.Wiring.Probe[Pump]);
+
+        var after = CallsOfTick(engine, out state);
+        Assert.True(state.Safety.Emergency);
+        Assert.All(after, c => Assert.Equal(100, c.Percent));
+    }
+
+    [Fact]
+    public void Engine_FailSafeTickDuringProbe_NotFedAndProbeCompletes()
+    {
+        LegacySaved();
+        TodaysWiring();
+        var engine = Engine();
+        Run(engine, 3);
+
+        _settingsBroken = true;
+        var calls = CallsOfTick(engine, out var failed);
+        Assert.All(calls, c => Assert.Equal(100, c.Percent));
+        Assert.True(failed.Wiring.Probing);
+        _settingsBroken = false;
+
+        // The fail-safe tick did not count: the probe still needs its full 6 s of readings.
+        var state = Run(engine, ProbeTicks - 3 - 1);
+        Assert.True(state.Wiring.Probing);
+        Assert.All(_fans.Channels, id => Assert.Equal(100, _fans.Last[id]));
+
+        state = engine.Tick(1);
+        Assert.False(state.Wiring.Probing);
+        Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
+        Assert.Equal(ProbeClass.PumpLike, state.Wiring.Probe[Cpu]);
+        Assert.Equal(ProbeClass.Fan, state.Wiring.Probe[Pump]);
+    }
+
+    // 9
+    [Fact]
+    public void Engine_PumpStopped_AllFull()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 40);
+        Assert.True(_fans.Last[Cpu] < 100);
+
+        var correct = _sensors.RpmFor!;
+        _sensors.RpmFor = (id, p) => id == Pump ? 0 : correct(id, p);
+
+        EngineState state;
+        for (int second = 1; second < SafetyLimits.PumpStoppedSeconds; second++)
+        {
+            state = engine.Tick(1);
+            Assert.False(state.PumpStopped, $"stopped after {second} s");
+        }
+
+        var calls = CallsOfTick(engine, out state);
+        Assert.True(state.PumpStopped);
+        Assert.Equal(_fans.Channels.Order(), calls.Select(c => c.Id).Order());
+        Assert.All(calls, c => Assert.Equal(100, c.Percent));
+
+        _sensors.RpmFor = correct; // the pump runs again: the warning clears on its own
+        state = engine.Tick(1);
+        Assert.False(state.PumpStopped);
+    }
+
+    [Fact]
+    public void Engine_RoleChange_ResetsWiringMonitor()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 40);
+
+        var correct = _sensors.RpmFor!;
+        _sensors.RpmFor = (id, p) => id == Pump ? 0 : correct(id, p);
+        Run(engine, SafetyLimits.PumpStoppedSeconds - 1);
+
+        // A manual assignment re-decides the roles: the runtime counters start over.
+        Assert.True(engine.TrySetRole(Case1, ChannelRole.Case));
+        Assert.False(engine.Tick(1).PumpStopped);
+        Assert.True(Run(engine, SafetyLimits.PumpStoppedSeconds - 1).PumpStopped);
+    }
+
+    // 10
+    [Fact]
+    public void Engine_CaseChannelsFollowCaseCurveOfActiveFanMode()
+    {
+        LegacySaved();
+        CorrectWiring();
+        _sensors.Cpu = 60;
+        _sensors.Gpu = 75;
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks + 60);
+
+        // Dengeli: case curve at max(60, 75) = 75 → 60; radiator at 60 → 31.67.
+        Assert.Equal(60, _fans.Last[Case1], 3);
+        Assert.Equal(60, Channel(state, Case1).TargetPercent, 3);
+        Assert.Equal(25 + 10 * (10 / 15.0), _fans.Last[Cpu], 3);
+        Assert.Equal(100, _fans.Last[Pump]);
+
+        _settings.FanMode = FanMode.Performance;
+        state = Run(engine, 20);
+
+        // Performans: case curve at 75 → 87.5; radiator at 60 → 50.
+        Assert.Equal(87.5, _fans.Last[Case1], 3);
+        Assert.Equal(50, _fans.Last[Cpu], 3);
+        Assert.Equal(FanMode.Performance, state.FanMode);
+    }
+
+    [Fact]
+    public void Engine_CaseCpuOnly_IgnoresGpu()
+    {
+        LegacySaved();
+        CorrectWiring();
+        _settings.CaseFanSource = CaseFanSource.CpuOnly;
+        _sensors.Cpu = 60;
+        _sensors.Gpu = 75;
+        Run(Engine(), ProbeTicks + 60);
+
+        Assert.Equal(30 + 10 * (10 / 15.0), _fans.Last[Case1], 3); // Dengeli case curve at 60
+    }
+
+    [Fact]
+    public void Engine_EditedCurveOfActiveMode_IsUsed()
+    {
+        LegacySaved();
+        CorrectWiring();
+        _settings.FanModes[FanMode.Balanced].Radiator = new FanCurve([new CurvePoint(40, 45), new CurvePoint(80, 45)]);
+        _sensors.Cpu = 60;
+        Run(Engine(), ProbeTicks + 60);
+
+        Assert.Equal(45, _fans.Last[Cpu], 3);
+    }
+
+    // 11
+    [Fact]
+    public void Engine_ResponseSetting_ChangesEmaLive()
+    {
+        LegacySaved();
+        CorrectWiring();
+        _sensors.Cpu = 60;
+        var engine = Engine();
+        Assert.Equal(60, Run(engine, ProbeTicks).CpuFanC!.Value, 6);
+
+        _sensors.Cpu = 70;
+        _settings.Response = ResponseSpeed.Fast;
+        double expected = 60 + (1 - Math.Exp(-1 / 6.0)) * 10;
+        Assert.Equal(expected, engine.Tick(1).CpuFanC!.Value, 6);
+
+        _settings.Response = ResponseSpeed.Calm;
+        expected += (1 - Math.Exp(-1 / 30.0)) * (70 - expected);
+        Assert.Equal(expected, engine.Tick(1).CpuFanC!.Value, 6);
+
+        // The tick's real length is used, not a fixed second.
+        expected += (1 - Math.Exp(-2 / 30.0)) * (70 - expected);
+        Assert.Equal(expected, engine.Tick(2).CpuFanC!.Value, 6);
+    }
+
+    // 12 (P4)
+    [Fact]
+    public void Engine_EmptyRoleWithRpm_ManagedAsCase()
+    {
+        LegacySaved();
+        _settings.ChannelAssignments![Case2] = ChannelRole.Empty;
+        CorrectWiring();
+        _sensors.Cpu = 60;
+        _sensors.Gpu = 50;
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks);
+        Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+
+        int from = _fans.Calls.Count;
+        state = Run(engine, 5);
+        Assert.DoesNotContain(_fans.Calls.Skip(from), c => c.Id == Case2);
+        Assert.False(Channel(state, Case2).Managed);
+
+        var correct = _sensors.RpmFor!;
+        _sensors.RpmFor = (id, p) => id == Case2 ? CaseRpm(p) : correct(id, p); // a fan is plugged in
+        state = Run(engine, 60);
+
+        Assert.True(Channel(state, Case2).Managed);
+        Assert.Equal(ChannelRole.Case, Channel(state, Case2).Role);
+        Assert.Equal(_fans.Last[Case1], _fans.Last[Case2], 3);
+        Assert.Equal(ChannelRole.Empty, _settings.ChannelAssignments[Case2]);
+    }
+
+    [Fact]
+    public void Engine_ChannelMissingFromSaved_GetsDefaultRole()
+    {
+        _settings.ChannelAssignments = new() { [Cpu] = ChannelRole.Radiator, [Pump] = ChannelRole.Pump };
+        CorrectWiring();
+        _sensors.Cpu = 60;
+        _sensors.Gpu = 50;
+        var engine = Engine();
+        var state = Run(engine, ProbeTicks + 60);
+
+        Assert.Equal(WiringStatus.Match, state.Wiring.Status);
+        Assert.Equal(ChannelRole.Case, state.Wiring.Effective[Case1]);
+        Assert.Equal(ChannelRole.Empty, state.Wiring.Effective[Case2]);
+        Assert.True(Channel(state, Case1).Managed);
+        Assert.Equal(30 + 10 * (10 / 15.0), _fans.Last[Case1], 3); // Dengeli case curve at 60
+    }
+
+    [Fact]
+    public void Engine_FirstRun_AppliesDefaultsAndAsksForConfirmation()
+    {
+        _settings.ChannelAssignments = null;
+        TodaysWiring();
+        var engine = Engine();
+        int changed = 0;
+        engine.SettingsChanged += () => changed++;
+
+        var state = Run(engine, ProbeTicks);
+
+        Assert.Equal(WiringStatus.FirstRun, state.Wiring.Status);
+        Assert.False(state.Wiring.CableWarning);
+        Assert.True(state.Wiring.CanConfirm);
+        Assert.Equal(ChannelRole.Pump, state.Wiring.Effective[Cpu]);
+        Assert.Equal(ChannelRole.Radiator, state.Wiring.Effective[Pump]);
+        Assert.Null(_settings.ChannelAssignments);
+
+        engine.ConfirmWiring();
         Assert.Equal(1, changed);
+        Assert.Equal(ChannelRole.Pump, _settings.ChannelAssignments![Cpu]);
+        Assert.Equal(WiringStatus.Match, engine.Tick(1).Wiring.Status);
+    }
+
+    // The invariant: a pump-protected channel gets ≥ PumpMin every tick, in every mode and every fail-safe path.
+    [Theory]
+    [InlineData(FanMode.Quiet, true)]
+    [InlineData(FanMode.Balanced, true)]
+    [InlineData(FanMode.Performance, true)]
+    [InlineData(FanMode.Quiet, false)]
+    [InlineData(FanMode.Balanced, false)]
+    [InlineData(FanMode.Performance, false)]
+    public void Engine_PumpProtected_NeverBelowPumpMin(FanMode mode, bool miswired)
+    {
+        LegacySaved();
+        if (miswired) TodaysWiring(); else CorrectWiring();
+        string pumpHeader = miswired ? Cpu : Pump;
+        _settings.FanMode = mode;
+        _settings.PumpPercent = 50; // below the floor
+        _sensors.Cpu = 30; // every curve at its minimum
+        var engine = Engine();
+
+        Run(engine, ProbeTicks + 40);
+        _sensors.Cpu = 96;
+        Run(engine, 10); // emergency
+        _sensors.Cpu = 30;
+        Run(engine, 40);
+        _settingsBroken = true;
+        Run(engine, 2); // fail-safe
+        _settingsBroken = false;
+        Run(engine, 40);
+        _sensors.Cpu = null;
+        Run(engine, 5); // CPU lost
+        _sensors.Cpu = 30;
+        Run(engine, 40);
+        engine.OnResume();
+        Run(engine, 20);
+
+        var pumpCalls = _fans.Calls.Where(c => c.Id == pumpHeader).ToList();
+        Assert.True(pumpCalls.Count > 150);
+        Assert.All(pumpCalls, c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"pump at {c.Percent}"));
+        Assert.Equal(SafetyLimits.PumpMin, pumpCalls[^1].Percent);
+    }
+
+    // 13: the kept 1.0 safety rules.
+    [Fact]
+    public void Engine_CpuLost_AllChannels100()
+    {
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 20);
+        Assert.True(_fans.Last[Cpu] < 100);
+
+        _sensors.Cpu = null;
+        Run(engine, SafetyLimits.LostTicks - 1);
+        Assert.True(_fans.Last[Cpu] < 100, "a brief gap holds the current speed");
+
+        var calls = CallsOfTick(engine, out var state);
+        Assert.True(state.Safety.CpuLost);
+        Assert.Equal(4, calls.Count);
+        Assert.All(calls, c => Assert.Equal(100, c.Percent));
     }
 
     [Fact]
-    public void Tick_UnmanagedEmptyHeader_NeverSet()
+    public void Engine_TickException_AllChannels100_ThenRampsDown()
     {
-        _sensors.Percent[Case3] = 42;
-        var state = Run(Engine(), 5);
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 40);
+        Assert.True(_fans.Last[Cpu] < 90);
 
-        Assert.DoesNotContain(_fans.Calls, c => c.Id == Case3);
-        var ch = state.Channels.Single(c => c.Id == Case3);
-        Assert.Equal(42, ch.TargetPercent);
-        Assert.Equal(ChannelRole.Case, ch.Role);
-        Assert.Equal(Case3, ch.DisplayName);
-        Assert.Equal("Radyatör Fanları", state.Channels.Single(c => c.Id == Cpu).DisplayName);
+        _settingsBroken = true;
+        engine.Tick(1);
+        Assert.All(_fans.Channels, id => Assert.Equal(100, _fans.Last[id]));
+
+        _settingsBroken = false;
+        engine.Tick(1);
+        Assert.Equal(98, _fans.Last[Cpu], 3); // down at 2 %/s, no jump back to the curve
     }
 
     [Fact]
-    public void Tick_MissingRadiatorCurve_UsesDengeliFallback()
+    public void Engine_NaNTarget_Channel100()
     {
-        _settings.ActiveProfile = BuiltInProfiles.Quiet; // Sessiz 75 °C → 40
-        Active.Curves.Remove(Cpu);
-        _sensors.Cpu = 75;
-        Run(Engine(), 20);
+        LegacySaved();
+        CorrectWiring();
+        _settings.FanModes[FanMode.Balanced].Radiator = new FanCurve([new CurvePoint(50, double.NaN)]);
+        var engine = Engine();
+        Run(engine, ProbeTicks + 10);
 
-        Assert.Equal(55, _fans.Last[Cpu], 3); // Dengeli 75 °C → 55
+        Assert.Equal(100, _fans.Last[Cpu]);
+        Assert.True(_fans.Last[Case1] < 100);
     }
 
     [Fact]
-    public void Tick_RegulatorStartsFromHardwarePercent()
+    public void Engine_SensorReadThrows_TreatedAsLost()
     {
-        _sensors.Percent[Cpu] = 60;
-        _sensors.Cpu = 75; // curve 55
-        Engine().Tick(1);
+        LegacySaved();
+        CorrectWiring();
+        var engine = Engine();
+        Run(engine, ProbeTicks + 20);
 
-        Assert.Equal(55, _fans.Last[Cpu], 3); // 60 → 55 within one 5%/s step
+        _sensors.Throw = true;
+        var state = Run(engine, SafetyLimits.LostTicks);
+
+        Assert.True(state.Safety.CpuLost);
+        Assert.Null(state.CpuFanC);
+        Assert.All(new[] { Cpu, Pump, Case1 }, id => Assert.Equal(100, _fans.Last[id]));
     }
 
     [Fact]
-    public void Tick_SetFailureOnOneChannel_OthersStillSet()
+    public void Engine_SetFailureOnOneChannel_OthersStillSet()
     {
+        LegacySaved();
+        CorrectWiring();
         _fans.Failing.Add(Cpu);
         Engine().Tick(1);
 
         Assert.Contains(_fans.Calls, c => c.Id == Cpu);
-        Assert.True(_fans.Last.ContainsKey(Pump));
-        Assert.True(_fans.Last.ContainsKey(Case1));
+        Assert.Equal(100, _fans.Last[Pump]);
+        Assert.Equal(100, _fans.Last[Case1]);
     }
 
     [Fact]
-    public void Tick_GaugeSendsColorOnlyOnChange()
+    public void ApplySettings_SetsPowerMode()
     {
-        _sensors.Cpu = 70;
-        var engine = Engine();
+        _settings.PowerMode = PowerMode.Performance;
 
-        var state = engine.Tick(1);
-        Assert.Equal(1, _rgb.ApplyCount);
-        Assert.Equal(LightEffect.TemperatureGauge, _rgb.LastApplied!.Value.Effect);
-        Assert.Equal(new Rgb(255, 180, 0), _rgb.LastApplied!.Value.Color);
-        Assert.Equal(new Rgb(255, 180, 0), state.LightColor);
-
-        engine.Tick(1);
-        Assert.Equal(1, _rgb.ApplyCount);
-
-        _sensors.Cpu = 100; // average jumps well past the hue threshold
-        engine.Tick(1);
-        Assert.Equal(2, _rgb.ApplyCount);
-    }
-
-    [Fact]
-    public void Tick_GaugeRespectsMinInterval()
-    {
-        _sensors.Cpu = 55;
-        var engine = Engine();
-        engine.Tick(1);
-
-        _sensors.Cpu = 100;
-        engine.Tick(0.5);
-        Assert.Equal(1, _rgb.ApplyCount);
-
-        engine.Tick(0.5);
-        Assert.Equal(2, _rgb.ApplyCount);
-    }
-
-    [Fact]
-    public void Tick_RgbFailure_DoesNotAffectFans()
-    {
-        _rgb.Throw = true;
-        var state = Engine().Tick(1);
-
-        Assert.Equal(1, _rgb.ApplyCount);
-        Assert.True(_fans.Last.ContainsKey(Cpu));
-        Assert.True(_fans.Last.ContainsKey(Pump));
-        Assert.True(_fans.Last.ContainsKey(Case1));
-        Assert.False(state.RgbAvailable);
-    }
-
-    [Fact]
-    public void Tick_StaticLight_NotSentByTick()
-    {
-        Active.Light = new LightSettings(LightEffect.Static, new Rgb(10, 20, 30), 5);
-        var state = Run(Engine(), 3);
-
-        Assert.Equal(0, _rgb.ApplyCount);
-        Assert.Equal(new Rgb(10, 20, 30), state.LightColor);
-        Assert.True(state.RgbAvailable);
-        Assert.Equal(BuiltInProfiles.Balanced, state.ActiveProfile);
-    }
-
-    [Fact]
-    public void StaticLight_FailedApply_RetriedOnLaterTicksUntilSuccess_ThenStops()
-    {
-        Active.Light = new LightSettings(LightEffect.Static, new Rgb(1, 2, 3), 4);
-        var engine = Engine();
-        _rgb.Throw = true;
-        engine.ApplyActiveProfile();
-        Assert.Equal(1, _rgb.ApplyCount);
-        Assert.Null(_rgb.LastApplied);
-
-        Run(engine, 3); // under 5 s since the failure: no retry yet
-        Assert.Equal(1, _rgb.ApplyCount);
-
-        _rgb.Throw = false;
-        Run(engine, 3); // 5 s passed: retry succeeds
-        Assert.Equal(2, _rgb.ApplyCount);
-        Assert.Equal((LightEffect.Static, new Rgb(1, 2, 3), 4), _rgb.LastApplied);
-
-        Run(engine, 20); // applied once successfully: no more sends
-        Assert.Equal(2, _rgb.ApplyCount);
-    }
-
-    [Fact]
-    public void StaticLight_StillFailing_RetriesAtMostOncePerFiveSeconds()
-    {
-        Active.Light = new LightSettings(LightEffect.Breathing, new Rgb(1, 2, 3), 4);
-        var engine = Engine();
-        _rgb.Throw = true;
-        engine.ApplyActiveProfile();
-
-        Run(engine, 10);
-
-        Assert.InRange(_rgb.ApplyCount, 2, 3);
-    }
-
-    [Fact]
-    public void ApplyActiveProfile_SetsPowerModeAndLight()
-    {
-        _settings.ActiveProfile = BuiltInProfiles.Performance;
-        Active.Light = new LightSettings(LightEffect.Static, new Rgb(255, 0, 0), 7);
-
-        Engine().ApplyActiveProfile();
+        Engine().ApplySettings();
 
         Assert.Equal(new[] { PowerMode.Performance }, _power.Calls);
-        Assert.Equal(1, _rgb.ApplyCount);
-        Assert.Equal((LightEffect.Static, new Rgb(255, 0, 0), 7), _rgb.LastApplied);
     }
 
     [Fact]
-    public void ApplyActiveProfile_Gauge_ResendsColorImmediately()
+    public void Resume_DoesNotReprobe()
     {
-        _sensors.Cpu = 70;
+        LegacySaved();
+        CorrectWiring();
         var engine = Engine();
-        Run(engine, 2);
-        Assert.Equal(1, _rgb.ApplyCount);
-
-        engine.ApplyActiveProfile();
-
-        Assert.Equal(2, _rgb.ApplyCount);
-        Assert.Equal(LightEffect.TemperatureGauge, _rgb.LastApplied!.Value.Effect);
-    }
-
-    [Fact]
-    public void Resume_ReappliesProfileAndLight()
-    {
-        _sensors.Cpu = 70;
-        var engine = Engine();
-        Run(engine, 2);
-        Assert.Equal(1, _rgb.ApplyCount);
+        Run(engine, ProbeTicks + 40);
+        double before = _fans.Last[Cpu];
 
         engine.OnResume();
-        Assert.Equal(new[] { PowerMode.Balanced }, _power.Calls);
+        var state = engine.Tick(1);
 
-        engine.Tick(1); // averages cleared: gauge sends on the first tick after resume
-        Assert.Equal(2, _rgb.ApplyCount);
-    }
-
-    [Fact]
-    public void Resume_StaticLight_AppliedOnce()
-    {
-        Active.Light = new LightSettings(LightEffect.Breathing, new Rgb(0, 255, 0), 3);
-        var engine = Engine();
-        engine.Tick(1);
-
-        engine.OnResume();
-
-        Assert.Equal(1, _rgb.ApplyCount);
-        Assert.Equal((LightEffect.Breathing, new Rgb(0, 255, 0), 3), _rgb.LastApplied);
+        Assert.False(state.Wiring.Probing);
+        Assert.True(_fans.Last[Cpu] < 100);
+        Assert.Equal(before, _fans.Last[Cpu], 3);
     }
 
     [Fact]
