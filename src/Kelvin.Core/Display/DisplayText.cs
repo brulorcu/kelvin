@@ -1,0 +1,99 @@
+using System.Globalization;
+using Kelvin.Core.Alerts;
+using Kelvin.Core.Engine;
+using Kelvin.Core.Lighting;
+using Kelvin.Core.Settings;
+using Kelvin.Core.Wiring;
+
+namespace Kelvin.Core.Display;
+
+/// <summary>The dashboard's texts and colours, kept pure so they can be tested without WPF.</summary>
+public static class DisplayText
+{
+    private const string None = "—";
+    private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+
+    /// <summary>The header's chip: <c>CPU Fan</c> → <c>CPU_FAN</c>, <c>Pump Fan</c> → <c>PUMP_FAN</c>, <c>System Fan #n</c> → <c>SYS_FANn</c>.</summary>
+    public static string ChipOf(string id)
+    {
+        const string system = "System Fan #";
+        if (id.StartsWith(system, StringComparison.Ordinal)) return "SYS_FAN" + id[system.Length..];
+        return id.Replace(' ', '_').Replace("#", "").ToUpperInvariant();
+    }
+
+    /// <summary>The colour name of a zone whose stop still has one of the default colours, otherwise <c>BÖLGE n</c>.</summary>
+    public static string ZoneName(int zone, IReadOnlyList<ColorStop> stops)
+    {
+        if (zone >= 0 && zone < stops.Count)
+        {
+            var color = stops[zone].Color;
+            var defaults = ColorZones.DefaultStops;
+            if (color == defaults[0].Color) return "MAVİ";
+            if (color == defaults[1].Color) return "SARI";
+            if (color == defaults[2].Color) return "KIRMIZI";
+        }
+        return $"BÖLGE {zone + 1}";
+    }
+
+    /// <summary>The gauge caption: <c>SARI BÖLGE</c>, or <c>BÖLGE n</c> for a user colour; empty without a zone.</summary>
+    public static string ZoneCaption(int? zone, IReadOnlyList<ColorStop> stops)
+    {
+        if (zone is not int z) return "";
+        string name = ZoneName(z, stops);
+        return name.StartsWith("BÖLGE", StringComparison.Ordinal) ? name : $"{name} BÖLGE";
+    }
+
+    /// <summary>The ring colour: the colour on the LEDs, else the zone's colour; null when neither is known (invalid stops).</summary>
+    public static Rgb? RingColor(Rgb? light, int? zone, IReadOnlyList<ColorStop> stops)
+    {
+        if (light is { } l) return l;
+        if (zone is not int z || ColorZones.Validate(stops) is not null) return null;
+        return new ColorZones(stops).ColorOf(z);
+    }
+
+    public static string GaugeText(double? fanC) => fanC is double t ? $"{Num(t)}°" : None;
+
+    public static string GaugeSubText(double? rawC, double? load) =>
+        $"ANLIK {(rawC is double t ? Num(t) + "°" : None)} · YÜK {(load is double l ? "%" + Num(l) : None)}";
+
+    public static string FanModeLabel(FanMode mode) => mode switch
+    {
+        FanMode.Quiet => "SESSİZ",
+        FanMode.Balanced => "DENGELİ",
+        FanMode.Performance => "PERFORMANS",
+        _ => mode.ToString().ToUpperInvariant(),
+    };
+
+    public static string PowerModeLabel(PowerMode mode) => mode switch
+    {
+        PowerMode.Efficiency => "TASARRUF",
+        PowerMode.Balanced => "DENGELİ",
+        PowerMode.Performance => "PERFORMANS",
+        _ => mode.ToString().ToUpperInvariant(),
+    };
+
+    public static string Header(FanMode fan, PowerMode power) => $"FAN SESİ: {FanModeLabel(fan)} · GÜÇ: {PowerModeLabel(power)}";
+
+    public static string Percent(double value) => $"%{Num(value)}";
+
+    public static string Rpm(double? rpm) => $"{(rpm is double r ? Num(r) : None)} rpm";
+
+    /// <summary>Held at or above the pump minimum: the role is Pump, or the last probe saw a pump on the header.</summary>
+    public static bool IsPumpProtected(ChannelState channel) =>
+        channel.Role == ChannelRole.Pump || channel.Probe == ProbeClass.PumpLike;
+
+    public static string AlertLine(AlertEvent alert) => $"{alert.At.ToString("HH:mm", Invariant)}  {alert.Text}";
+
+    public static string AlertLabel(AlertKind kind) => kind switch
+    {
+        AlertKind.Cable => "KABLO",
+        AlertKind.PumpStopped => "POMPA DURDU",
+        AlertKind.Temperature => "SICAKLIK",
+        AlertKind.Emergency => "ACİL DURUM",
+        AlertKind.FirstRun => "İLK TANIMA",
+        AlertKind.ProbeFailed => "ÖLÇÜM",
+        _ => kind.ToString().ToUpperInvariant(),
+    };
+
+    private static string Num(double value) => double.IsFinite(value) ? value.ToString("0", Invariant) : None;
+}

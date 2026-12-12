@@ -24,6 +24,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     /// <summary>The user closed the MSI Center strip for this session.</summary>
     private bool _msiClosed;
     private IReadOnlyList<AlertStrip> _strips = [];
+    /// <summary>The text block of each strip in <see cref="StripHost"/>, in order.</summary>
+    private readonly List<TextBlock> _stripTexts = [];
     private readonly Dictionary<RadioButton, Page> _pages = [];
 
     public MainWindow(EngineHost host, App app)
@@ -112,17 +114,34 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         while (PageHost.CanGoBack) PageHost.RemoveBackEntry();
     }
 
-    /// <summary>Rebuilds the warning strips when what they show has changed (a rebuild every tick would steal focus).</summary>
+    /// <summary>
+    /// Rebuilds the warning strips only when strips or buttons come or go. When only texts changed (the SICAKLIK
+    /// text carries live degrees) they are updated in place, so the buttons keep focus and a click in progress.
+    /// </summary>
     private void ApplyStrips()
     {
         bool msi = _host.MsiConflicts.Count > 0 && !_msiClosed;
         var strips = AlertStrips.For(_host.Latest, _host.HardwareFault, msi);
         if (strips.SequenceEqual(_strips)) return;
-        _strips = strips;
 
-        StripHost.Children.Clear();
-        foreach (var strip in strips) StripHost.Children.Add(BuildStrip(strip));
+        if (AlertStrips.SameLayout(strips, _strips) && _stripTexts.Count == strips.Count)
+        {
+            for (int i = 0; i < strips.Count; i++)
+            {
+                _stripTexts[i].Text = strips[i].Text;
+                AutomationProperties.SetName(StripHost.Children[i], StripName(strips[i]));
+            }
+        }
+        else
+        {
+            StripHost.Children.Clear();
+            _stripTexts.Clear();
+            foreach (var strip in strips) StripHost.Children.Add(BuildStrip(strip));
+        }
+        _strips = strips;
     }
+
+    private static string StripName(AlertStrip strip) => $"{strip.Title}: {strip.Text}";
 
     private Border BuildStrip(AlertStrip strip)
     {
@@ -148,7 +167,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var title = new TextBlock { Text = strip.Title, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(title, Dock.Left);
         row.Children.Add(title);
-        row.Children.Add(new TextBlock { Text = strip.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        var text = new TextBlock { Text = strip.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        _stripTexts.Add(text);
+        row.Children.Add(text);
 
         var border = new Border { Child = row };
         border.SetResourceReference(StyleProperty, strip.Tone switch
@@ -157,7 +178,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             StripTone.Amber => "HudAlertAmber",
             _ => "HudAlertBlue",
         });
-        AutomationProperties.SetName(border, $"{strip.Title}: {strip.Text}");
+        AutomationProperties.SetName(border, StripName(strip));
         return border;
     }
 

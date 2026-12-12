@@ -115,4 +115,18 @@ public class AlertStripsTests
             "MSI Center ayarlarınızı ezebilir; kaldırmanız önerilir.", Closable: true), strips[1]);
         Assert.Equal(2, strips.Count);
     }
+
+    [Fact]
+    public void SameLayout_IgnoresTextOnly()
+    {
+        var cable = Wiring(status: WiringStatus.Mismatch, cable: true, canConfirm: true, message: "kablo");
+        var at91 = AlertStrips.For(State(cable, hot: true, hotText: "İşlemci 91°"), null, false);
+        var at92 = AlertStrips.For(State(cable, hot: true, hotText: "İşlemci 92°"), null, false);
+        var noConfirm = AlertStrips.For(State(cable with { CanConfirm = false }, hot: true, hotText: "İşlemci 92°"), null, false);
+        var cooled = AlertStrips.For(State(cable), null, false);
+
+        Assert.True(AlertStrips.SameLayout(at91, at92));
+        Assert.False(AlertStrips.SameLayout(at92, noConfirm)); // a button went away
+        Assert.False(AlertStrips.SameLayout(at92, cooled));    // a strip went away
+    }
 }

@@ -39,6 +39,13 @@ public static class AlertStrips
         return strips;
     }
 
+    /// <summary>
+    /// True when the two lists show the same strips with the same buttons, so only texts differ (the SICAKLIK text
+    /// carries live degrees). The window then updates texts in place instead of recreating the buttons.
+    /// </summary>
+    public static bool SameLayout(IReadOnlyList<AlertStrip> a, IReadOnlyList<AlertStrip> b) =>
+        a.Count == b.Count && a.Zip(b).All(p => p.First with { Text = "" } == p.Second with { Text = "" });
+
     private static void AddEngineStrips(EngineState state, List<AlertStrip> strips)
     {
         var wiring = state.Wiring;

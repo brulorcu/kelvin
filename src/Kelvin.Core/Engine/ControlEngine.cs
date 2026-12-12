@@ -1,4 +1,5 @@
 using Kelvin.Core.Alerts;
+using Kelvin.Core.Display;
 using Kelvin.Core.Fans;
 using Kelvin.Core.Hardware;
 using Kelvin.Core.Lighting;
@@ -672,19 +673,8 @@ public sealed class ControlEngine
     {
         _alertLog.Add(new AlertEvent(_clock(), kind, text));
         _alerts = _alertLog.Items.ToArray();
-        Log?.Invoke($"UYARI {LabelOf(kind)}: {text}");
+        Log?.Invoke($"UYARI {DisplayText.AlertLabel(kind)}: {text}");
     }
-
-    private static string LabelOf(AlertKind kind) => kind switch
-    {
-        AlertKind.Cable => "KABLO",
-        AlertKind.PumpStopped => "POMPA DURDU",
-        AlertKind.Temperature => "SICAKLIK",
-        AlertKind.Emergency => "ACİL DURUM",
-        AlertKind.FirstRun => "İLK TANIMA",
-        AlertKind.ProbeFailed => "ÖLÇÜM",
-        _ => kind.ToString(),
-    };
 
     // ---- Helpers ----
 
