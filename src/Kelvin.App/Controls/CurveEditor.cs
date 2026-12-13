@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using Kelvin.App.Localization;
+using Kelvin.Core.Display;
 using Kelvin.Core.Fans;
 
 namespace Kelvin.App.Controls;
@@ -122,7 +124,7 @@ public sealed class CurveEditor : FrameworkElement
         if (_dragIndex >= 0)
         {
             var p = pts[_dragIndex];
-            string at = $"{p.TempC.ToString("0", CultureInfo.InvariantCulture)}° / %{p.Percent.ToString("0", CultureInfo.InvariantCulture)}";
+            string at = $"{p.TempC.ToString("0", CultureInfo.InvariantCulture)}° / {DisplayText.Percent(p.Percent, Loc.Current)}";
             Label(dc, face, at, primary, dpi, X(p.TempC) + 10, Y(p.Percent) - 22);
         }
     }

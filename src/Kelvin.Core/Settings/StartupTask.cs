@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security;
 using System.Text;
+using Kelvin.Core.Localization;
 
 namespace Kelvin.Core.Settings;
 
@@ -68,7 +70,8 @@ public static class StartupTask
         try
         {
             File.WriteAllText(path, CreateXml(exePath, userId), Encoding.Unicode);
-            Check(run(CreateArgs(path)), "Başlangıç görevi oluşturulamadı");
+            int code = run(CreateArgs(path));
+            if (code != 0) throw Failure(Phrase.Of("startup_create_failed", Code(code)));
         }
         finally
         {
@@ -76,11 +79,24 @@ public static class StartupTask
         }
     }
 
-    public static void Disable(Func<string[], int> run) =>
-        Check(run(DeleteArgs()), "Başlangıç görevi silinemedi");
-
-    private static void Check(int exitCode, string message)
+    public static void Disable(Func<string[], int> run)
     {
-        if (exitCode != 0) throw new InvalidOperationException($"{message} (çıkış kodu {exitCode}).");
+        int code = run(DeleteArgs());
+        if (code != 0) throw Failure(Phrase.Of("startup_delete_failed", Code(code)));
+    }
+
+    /// <summary>The text to show for a failure thrown here; null for any other exception.</summary>
+    public static Phrase? MessageOf(Exception ex) => ex.Data[PhraseKey] as Phrase;
+
+    private const string PhraseKey = "Kelvin.Phrase";
+
+    private static string Code(int exitCode) => exitCode.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>An <see cref="InvalidOperationException"/> whose message is the Turkish text; the phrase rides along for the UI.</summary>
+    private static InvalidOperationException Failure(Phrase text)
+    {
+        var ex = new InvalidOperationException(text.ToString());
+        ex.Data[PhraseKey] = text;
+        return ex;
     }
 }

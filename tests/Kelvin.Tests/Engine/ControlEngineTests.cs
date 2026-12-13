@@ -1,4 +1,5 @@
 using Kelvin.Core.Engine;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Fans;
 using Kelvin.Core.Safety;
 using Kelvin.Core.Settings;
@@ -267,7 +268,7 @@ public class ControlEngineTests
         Assert.Equal(WiringStatus.ProbeFailed, state.Wiring.Status);
         Assert.False(state.Wiring.Probing);
         Assert.False(state.Wiring.CableWarning);
-        Assert.Equal("Fan girişleri ölçülemedi — fanlar %100.", state.Wiring.Message);
+        Assert.Equal("Fan girişleri ölçülemedi — fanlar %100.", state.Wiring.Message.Render(Lang.Tr));
 
         for (int second = 1; second < SafetyLimits.ProbeRetrySeconds; second++)
         {
@@ -304,7 +305,7 @@ public class ControlEngineTests
         Assert.Equal(100, _fans.Last[Case1]);
         Assert.True(state.Wiring.Probing);
         Assert.True(state.Wiring.CableWarning); // KABLO at once, not only after the re-probe
-        Assert.Equal("System Fan #1 girişinde pompa var gibi görünüyor.", state.Wiring.Message);
+        Assert.Equal("System Fan #1 girişinde pompa var gibi görünüyor.", state.Wiring.Message.Render(Lang.Tr));
         Assert.False(state.Wiring.CanConfirm);
 
         _sensors.RpmFor = correct; // it was a glitch: the re-probe matches again
@@ -342,7 +343,7 @@ public class ControlEngineTests
         Assert.Equal(WiringStatus.PumpMissing, state.Wiring.Status);
         Assert.True(state.Wiring.CableWarning);
         Assert.False(state.Wiring.CanConfirm);
-        Assert.Equal("Pompa bulunamadı — pompa kablosunu kontrol et.", state.Wiring.Message);
+        Assert.Equal("Pompa bulunamadı — pompa kablosunu kontrol et.", state.Wiring.Message.Render(Lang.Tr));
 
         engine.ConfirmWiring(); // no proposal to confirm
         Assert.Equal(0, changed);
@@ -378,7 +379,7 @@ public class ControlEngineTests
         state = engine.Tick(1);
         Assert.True(state.Wiring.CableWarning);
         Assert.Equal(WiringStatus.Mismatch, state.Wiring.Status);
-        Assert.Equal("Pompa girişinde fan var gibi görünüyor.", state.Wiring.Message);
+        Assert.Equal("Pompa girişinde fan var gibi görünüyor.", state.Wiring.Message.Render(Lang.Tr));
         Assert.True(state.Wiring.Probing);
         Assert.Equal(100, _fans.Last[Pump]);
 

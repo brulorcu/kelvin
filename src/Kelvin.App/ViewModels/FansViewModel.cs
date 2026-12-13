@@ -2,11 +2,13 @@ using System.Collections.ObjectModel;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kelvin.App.Localization;
 using Kelvin.App.Services;
 using Kelvin.Core.Alerts;
 using Kelvin.Core.Display;
 using Kelvin.Core.Engine;
 using Kelvin.Core.Fans;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 using Kelvin.Core.Wiring;
 
@@ -27,6 +29,7 @@ public sealed partial class FanChannelRow : ObservableObject
 
     private readonly Action<string, ChannelRole> _setRole;
     private ProbeClass? _probe;
+    private Lang? _lang;
     private bool _syncing;
     private ChannelRole? _pending;
     private int _pendingLeft;
@@ -43,7 +46,9 @@ public sealed partial class FanChannelRow : ObservableObject
 
     [ObservableProperty] private string _name = "";
     [ObservableProperty] private bool _isPump;
-    [ObservableProperty] private string _probeText = DisplayText.ProbeLabel(null);
+    [ObservableProperty] private string _probeText = DisplayText.ProbeLabel(null, Loc.Current);
+    /// <summary>The combo's accessible name, <c>CPU_FAN rolü</c>.</summary>
+    [ObservableProperty] private string _comboName = "";
     [ObservableProperty] private string? _reason;
     [ObservableProperty] private string _percent = "";
     [ObservableProperty] private string _rpm = "";
@@ -55,28 +60,31 @@ public sealed partial class FanChannelRow : ObservableObject
 
     internal void Update(ChannelState channel, ChannelRole shownRole)
     {
-        Name = channel.DisplayName;
+        var lang = Loc.Current;
+        Name = DisplayText.RoleName(channel.Role, lang);
+        ComboName = Strings.Format(lang, "fans_role_of", Chip);
         IsPump = channel.Role == ChannelRole.Pump;
-        Percent = DisplayText.Percent(double.IsFinite(channel.TargetPercent) ? channel.TargetPercent : 0);
+        Percent = DisplayText.Percent(double.IsFinite(channel.TargetPercent) ? channel.TargetPercent : 0, lang);
         Rpm = DisplayText.Rpm(channel.Rpm);
 
         _syncing = true;
         try
         {
-            if (channel.Probe != _probe || RoleChoices.Count == 0)
+            if (channel.Probe != _probe || RoleChoices.Count == 0 || _lang != lang)
             {
                 _probe = channel.Probe;
+                _lang = lang;
                 var probe = channel.Probe ?? ProbeClass.Unknown;
-                ProbeText = DisplayText.ProbeLabel(channel.Probe);
-                Reason = ManualRoleRules.Reason(probe);
-                RoleChoices = ManualRoleRules.Allowed(probe).Select(r => new RoleChoice(r, ChannelRoles.DisplayName(r))).ToList();
+                ProbeText = DisplayText.ProbeLabel(channel.Probe, lang);
+                Reason = ManualRoleRules.Reason(probe)?.Render(lang);
+                RoleChoices = ManualRoleRules.Allowed(probe).Select(r => new RoleChoice(r, DisplayText.RoleName(r, lang))).ToList();
             }
 
             // A pick is shown until the saved role catches up (or a few updates pass: the engine refused it).
             if (_pending is ChannelRole pending && (pending == shownRole || --_pendingLeft <= 0)) _pending = null;
             var role = _pending ?? shownRole;
             SelectedRole = RoleChoices.FirstOrDefault(c => c.Role == role); // null (blank, "Seçin") when not allowed
-            Running = DisplayText.RunningNote(role, channel.Role);
+            Running = DisplayText.RunningNote(role, channel.Role, lang);
         }
         finally { _syncing = false; }
     }
@@ -112,14 +120,14 @@ public sealed partial class FansViewModel : ObservableObject
         _host = host;
         _dispatcher = dispatcher;
         foreach (var mode in Enum.GetValues<FanMode>())
-            EditModes.Add(new ModeChoice((int)mode, FanModes.DisplayName(mode), () => SelectEditMode(mode)));
-        CurveTabs.Add(new ModeChoice(Radiator, "RADYATÖR EĞRİSİ", () => SelectCurve(ChannelRole.Radiator)));
-        CurveTabs.Add(new ModeChoice(Case, "KASA EĞRİSİ", () => SelectCurve(ChannelRole.Case)));
-        PumpChoices.Add(new ModeChoice(80, "%80", () => SetPump(80)));
-        PumpChoices.Add(new ModeChoice(100, "%100", () => SetPump(100)));
-        SourceChoices.Add(new ModeChoice((int)CaseFanSource.MaxCpuGpu, "İşlemci ve ekran kartının yükseği",
+            EditModes.Add(new ModeChoice((int)mode, () => DisplayText.FanModeName(mode, Loc.Current), () => SelectEditMode(mode)));
+        CurveTabs.Add(new ModeChoice(Radiator, () => Loc.T("fans_curve_radiator"), () => SelectCurve(ChannelRole.Radiator)));
+        CurveTabs.Add(new ModeChoice(Case, () => Loc.T("fans_curve_case"), () => SelectCurve(ChannelRole.Case)));
+        PumpChoices.Add(new ModeChoice(80, () => DisplayText.Percent(80, Loc.Current), () => SetPump(80)));
+        PumpChoices.Add(new ModeChoice(100, () => DisplayText.Percent(100, Loc.Current), () => SetPump(100)));
+        SourceChoices.Add(new ModeChoice((int)CaseFanSource.MaxCpuGpu, () => Loc.T("fans_source_max"),
             () => SetSource(CaseFanSource.MaxCpuGpu)));
-        SourceChoices.Add(new ModeChoice((int)CaseFanSource.CpuOnly, "Yalnızca işlemci", () => SetSource(CaseFanSource.CpuOnly)));
+        SourceChoices.Add(new ModeChoice((int)CaseFanSource.CpuOnly, () => Loc.T("fans_source_cpu"), () => SetSource(CaseFanSource.CpuOnly)));
         ResetCommand = new RelayCommand(Reset);
     }
 
@@ -144,6 +152,8 @@ public sealed partial class FansViewModel : ObservableObject
         if (_attached) return;
         _attached = true;
         _host.Updated += OnUpdated;
+        Loc.Instance.Changed += OnLanguageChanged;
+        Relabel(); // the language may have changed while the page was away
         _editMode = _host.Latest?.FanMode ?? _host.Settings.FanMode; // "Düzenlenen" starts at the active mode
         ShowEditMode();
         ShowCurveTab();
@@ -159,6 +169,18 @@ public sealed partial class FansViewModel : ObservableObject
         if (!_attached) return;
         _attached = false;
         _host.Updated -= OnUpdated;
+        Loc.Instance.Changed -= OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged()
+    {
+        Relabel();
+        if (_host.Latest is { } latest) Apply(latest);
+    }
+
+    private void Relabel()
+    {
+        foreach (var choice in EditModes.Concat(CurveTabs).Concat(PumpChoices).Concat(SourceChoices)) choice.Relabel();
     }
 
     /// <summary>"Elle düzelt": highlight the role combos until the warning clears.</summary>
@@ -185,12 +207,12 @@ public sealed partial class FansViewModel : ObservableObject
         HasEmptyChannels = EmptyChannels.Count > 0;
 
         // The fix button shows on KABLO and İLK TANIMA; once neither strip offers it, the highlight goes.
-        bool fixable = AlertStrips.For(state, null, false).Any(s => s.CanFix);
+        bool fixable = AlertStrips.For(state, null, false, Loc.Current).Any(s => s.CanFix);
         if (!fixable) _fixRequested = false;
         ShowHighlight(_fixRequested);
 
         HasProposal = wiring.CanConfirm;
-        Proposal = wiring.CanConfirm ? DisplayText.ProposalText(wiring.Effective) : "";
+        Proposal = wiring.CanConfirm ? DisplayText.ProposalText(wiring.Effective, Loc.Current) : "";
 
         CurrentTemp = MarkerOf(state);
     }

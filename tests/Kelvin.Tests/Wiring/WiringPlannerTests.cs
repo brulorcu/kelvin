@@ -1,4 +1,5 @@
 using Kelvin.Core.Settings;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Wiring;
 
 namespace Kelvin.Tests.Wiring;
@@ -70,8 +71,8 @@ public class WiringPlannerTests
         Assert.Equal(ChannelRole.Case, decision.Effective[Sys(1)]);
         for (var i = 2; i <= 6; i++) Assert.Equal(ChannelRole.Empty, decision.Effective[Sys(i)]);
         Assert.True(decision.CanConfirm);
-        Assert.Contains("CPU Fan", decision.Message);
-        Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan girişinde.", decision.Message);
+        Assert.Contains("CPU Fan", decision.Message.Render(Lang.Tr));
+        Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan girişinde.", decision.Message.Render(Lang.Tr));
     }
 
     [Fact]
@@ -83,7 +84,7 @@ public class WiringPlannerTests
         Assert.Equal(WiringStatus.Match, decision.Status);
         Assert.Equal(saved, decision.Effective);
         Assert.False(decision.CanConfirm);
-        Assert.Equal("", decision.Message);
+        Assert.Equal("", decision.Message.Render(Lang.Tr));
     }
 
     [Fact]
@@ -114,7 +115,7 @@ public class WiringPlannerTests
         Assert.Equal(ChannelRole.Case, decision.Effective[Sys(1)]);
         for (var i = 2; i <= 6; i++) Assert.Equal(ChannelRole.Empty, decision.Effective[Sys(i)]);
         Assert.True(decision.CanConfirm);
-        Assert.Equal("Donanım tanındı. Doğru mu?", decision.Message);
+        Assert.Equal("Donanım tanındı. Doğru mu?", decision.Message.Render(Lang.Tr));
     }
 
     [Fact]
@@ -152,7 +153,7 @@ public class WiringPlannerTests
         Assert.Equal(WiringStatus.PumpMissing, decision.Status);
         Assert.Equal(saved, decision.Effective);
         Assert.False(decision.CanConfirm);
-        Assert.Equal("Pompa bulunamadı — pompa kablosunu kontrol et.", decision.Message);
+        Assert.Equal("Pompa bulunamadı — pompa kablosunu kontrol et.", decision.Message.Render(Lang.Tr));
     }
 
     [Fact]
@@ -167,7 +168,7 @@ public class WiringPlannerTests
         Assert.Equal(WiringStatus.ProbeFailed, withSaved.Status);
         Assert.Equal(saved, withSaved.Effective);
         Assert.False(withSaved.CanConfirm);
-        Assert.Equal("Fan girişleri ölçülemedi — fanlar %100.", withSaved.Message);
+        Assert.Equal("Fan girişleri ölçülemedi — fanlar %100.", withSaved.Message.Render(Lang.Tr));
 
         var fresh = WiringPlanner.Decide(probe, null);
         Assert.Equal(WiringStatus.ProbeFailed, fresh.Status);
@@ -217,7 +218,7 @@ public class WiringPlannerTests
         Assert.Equal(ChannelRole.Pump, decision.Effective[Sys(1)]);
         Assert.Equal(ChannelRole.Radiator, decision.Effective[PumpFan]);
         Assert.Equal(ChannelRole.Case, decision.Effective[Sys(2)]);
-        Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan, System Fan #1 girişinde.", decision.Message);
+        Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan, System Fan #1 girişinde.", decision.Message.Render(Lang.Tr));
     }
 
     [Fact]
@@ -251,7 +252,7 @@ public class WiringPlannerTests
     public void ManualRules_PumpLikeOnlyPump()
     {
         Assert.Equal([ChannelRole.Pump], ManualRoleRules.Allowed(ProbeClass.PumpLike));
-        Assert.Equal("Bu girişte pompa var (≈3850 devir).", ManualRoleRules.Reason(ProbeClass.PumpLike));
+        Assert.Equal("Bu girişte pompa var (≈3850 devir).", ManualRoleRules.Reason(ProbeClass.PumpLike)?.Render(Lang.Tr));
 
         ChannelRole[] all = [ChannelRole.Radiator, ChannelRole.Pump, ChannelRole.Case, ChannelRole.Empty];
         foreach (var cls in new[] { ProbeClass.Fan, ProbeClass.Empty, ProbeClass.Unknown })

@@ -1,4 +1,5 @@
 using Kelvin.Core.Lighting;
+using Kelvin.Core.Localization;
 
 namespace Kelvin.Tests.Lighting;
 
@@ -45,12 +46,12 @@ public class ColorZonesTests
     [Fact]
     public void Validate_RejectsWrongCountOrderGapRange()
     {
-        Assert.Equal("Üç renk durağı olmalı.", ColorZones.Validate(Stops(65, 75, 85).Take(2).ToList()));
-        Assert.Equal("Üç renk durağı olmalı.", ColorZones.Validate(null!));
-        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", ColorZones.Validate(Stops(29, 75, 85)));
-        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", ColorZones.Validate(Stops(65, 75, 101)));
-        Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.", ColorZones.Validate(Stops(75, 65, 85)));
-        Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.", ColorZones.Validate(Stops(65, 69, 85)));
+        Assert.Equal("Üç renk durağı olmalı.", ColorZones.Validate(Stops(65, 75, 85).Take(2).ToList())?.Render(Lang.Tr));
+        Assert.Equal("Üç renk durağı olmalı.", ColorZones.Validate(null!)?.Render(Lang.Tr));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", ColorZones.Validate(Stops(29, 75, 85))?.Render(Lang.Tr));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", ColorZones.Validate(Stops(65, 75, 101))?.Render(Lang.Tr));
+        Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.", ColorZones.Validate(Stops(75, 65, 85))?.Render(Lang.Tr));
+        Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.", ColorZones.Validate(Stops(65, 69, 85))?.Render(Lang.Tr));
         Assert.Null(ColorZones.Validate(Stops(30, 35, 100)));
     }
 

@@ -22,9 +22,23 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
+; Follow the Windows display language without asking: Turkish on a Turkish system, otherwise English (the first entry).
+ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
 
 [Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
+
+[CustomMessages]
+english.RemovingOldTask=Removing the old startup task...
+turkish.RemovingOldTask=Eski başlangıç görevi kaldırılıyor...
+english.LaunchKelvin=Start Kelvin
+turkish.LaunchKelvin=Kelvin'i başlat
+english.CloseKelvinFailed=Kelvin could not be closed. Please choose Exit from its tray menu, then click OK.
+turkish.CloseKelvinFailed=Kelvin kapatılamadı. Lütfen tepsi menüsünden Çıkış'ı seçip Tamam'a basın.
+english.PawnIoMissing=The PawnIO driver was not installed. It is required for fan control and temperature readings; you can run the setup again later.
+turkish.PawnIoMissing=PawnIO sürücüsü kurulmadı. Fan kontrolü ve sıcaklık okuma için gereklidir; kurulumu daha sonra tekrar çalıştırabilirsiniz.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -38,8 +52,8 @@ Name: "{autoprograms}\Kelvin"; Filename: "{app}\Kelvin.exe"
 Name: "{autodesktop}\Kelvin"; Filename: "{app}\Kelvin.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Kelvin.exe"; Parameters: "--baslangic-kapat"; Flags: runhidden waituntilterminated; StatusMsg: "Eski başlangıç görevi kaldırılıyor..."
-Filename: "{app}\Kelvin.exe"; Description: "Kelvin'i başlat"; Flags: postinstall nowait skipifsilent shellexec
+Filename: "{app}\Kelvin.exe"; Parameters: "--baslangic-kapat"; Flags: runhidden waituntilterminated; StatusMsg: "{cm:RemovingOldTask}"
+Filename: "{app}\Kelvin.exe"; Description: "{cm:LaunchKelvin}"; Flags: postinstall nowait skipifsilent shellexec
 
 [UninstallRun]
 Filename: "{app}\Kelvin.exe"; Parameters: "--baslangic-kapat"; Flags: runhidden waituntilterminated; RunOnceId: "KelvinGorevSil"
@@ -76,7 +90,7 @@ begin
   if not CheckForMutexes('Global\Kelvin') then Exit;
   Exec(Exe, '--cik', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if WaitForKelvinExit then Exit;
-  MsgBox('Kelvin kapatılamadı. Lütfen tepsi menüsünden Çıkış''ı seçip Tamam''a basın.', mbInformation, MB_OK);
+  MsgBox(CustomMessage('CloseKelvinFailed'), mbInformation, MB_OK);
   WaitForKelvinExit;
 end;
 
@@ -102,7 +116,7 @@ begin
       // PawnIO's own visible wizard; its silent switches are undocumented.
       Exec(ExpandConstant('{tmp}\PawnIO_setup.exe'), '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode);
       if not PawnIoInstalled then
-        MsgBox('PawnIO sürücüsü kurulmadı. Fan kontrolü ve sıcaklık okuma için gereklidir; kurulumu daha sonra tekrar çalıştırabilirsiniz.', mbInformation, MB_OK);
+        MsgBox(CustomMessage('PawnIoMissing'), mbInformation, MB_OK);
     end;
   end;
 end;

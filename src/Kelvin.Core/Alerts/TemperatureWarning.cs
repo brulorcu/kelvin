@@ -1,3 +1,6 @@
+using System.Globalization;
+using Kelvin.Core.Localization;
+
 namespace Kelvin.Core.Alerts;
 
 /// <summary>
@@ -36,11 +39,13 @@ public sealed class TemperatureWarning
         return Active;
     }
 
-    public string Text(double? cpuRaw, double? gpuRaw)
+    public Phrase Text(double? cpuRaw, double? gpuRaw)
     {
         var cpuHot = (cpuRaw ?? 0) >= CpuRaise || ((cpuRaw ?? 0) >= CpuClear && (gpuRaw ?? 0) < GpuClear);
         return cpuHot || gpuRaw is null
-            ? $"İşlemci {cpuRaw ?? 0:0}° — 10 sn'dir yüksek."
-            : $"Ekran kartı {gpuRaw:0}° — 10 sn'dir yüksek.";
+            ? Phrase.Of("temp_cpu_high", Degrees(cpuRaw ?? 0))
+            : Phrase.Of("temp_gpu_high", Degrees(gpuRaw.Value));
     }
+
+    private static string Degrees(double value) => value.ToString("0", CultureInfo.InvariantCulture);
 }

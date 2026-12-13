@@ -2,6 +2,7 @@ using Kelvin.Core.Alerts;
 using Kelvin.Core.Display;
 using Kelvin.Core.Engine;
 using Kelvin.Core.Lighting;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 using Kelvin.Core.Wiring;
 
@@ -25,26 +26,26 @@ public class DisplayTextTests
     public void ZoneName_DefaultStops_TurkishNames()
     {
         var stops = ColorZones.DefaultStops;
-        Assert.Equal("MAVİ", DisplayText.ZoneName(0, stops));
-        Assert.Equal("SARI", DisplayText.ZoneName(1, stops));
-        Assert.Equal("KIRMIZI", DisplayText.ZoneName(2, stops));
+        Assert.Equal("MAVİ", DisplayText.ZoneName(0, stops, Lang.Tr));
+        Assert.Equal("SARI", DisplayText.ZoneName(1, stops, Lang.Tr));
+        Assert.Equal("KIRMIZI", DisplayText.ZoneName(2, stops, Lang.Tr));
     }
 
     [Fact]
     public void ZoneName_UserColour_NumberedZone()
     {
         var stops = new[] { ColorZones.DefaultStops[0], ColorZones.DefaultStops[1], new ColorStop(85, Purple) };
-        Assert.Equal("MAVİ", DisplayText.ZoneName(0, stops));
-        Assert.Equal("BÖLGE 3", DisplayText.ZoneName(2, stops));
+        Assert.Equal("MAVİ", DisplayText.ZoneName(0, stops, Lang.Tr));
+        Assert.Equal("BÖLGE 3", DisplayText.ZoneName(2, stops, Lang.Tr));
     }
 
     [Fact]
     public void ZoneCaption_NamedOrNumberedOrEmpty()
     {
         var custom = new[] { new ColorStop(65, Purple), ColorZones.DefaultStops[1], ColorZones.DefaultStops[2] };
-        Assert.Equal("SARI BÖLGE", DisplayText.ZoneCaption(1, ColorZones.DefaultStops));
-        Assert.Equal("BÖLGE 1", DisplayText.ZoneCaption(0, custom));
-        Assert.Equal("", DisplayText.ZoneCaption(null, ColorZones.DefaultStops));
+        Assert.Equal("SARI BÖLGE", DisplayText.ZoneCaption(1, ColorZones.DefaultStops, Lang.Tr));
+        Assert.Equal("BÖLGE 1", DisplayText.ZoneCaption(0, custom, Lang.Tr));
+        Assert.Equal("", DisplayText.ZoneCaption(null, ColorZones.DefaultStops, Lang.Tr));
     }
 
     [Fact]
@@ -62,23 +63,23 @@ public class DisplayTextTests
     {
         Assert.Equal("72°", DisplayText.GaugeText(71.6));
         Assert.Equal("—", DisplayText.GaugeText(null));
-        Assert.Equal("ANLIK 79° · YÜK %38", DisplayText.GaugeSubText(79.4, 37.7));
-        Assert.Equal("ANLIK — · YÜK —", DisplayText.GaugeSubText(null, null));
+        Assert.Equal("ANLIK 79° · YÜK %38", DisplayText.GaugeSubText(79.4, 37.7, Lang.Tr));
+        Assert.Equal("ANLIK — · YÜK —", DisplayText.GaugeSubText(null, null, Lang.Tr));
     }
 
     [Fact]
     public void Header_UpperCaseModes()
     {
-        Assert.Equal("FAN SESİ: DENGELİ · GÜÇ: PERFORMANS", DisplayText.Header(FanMode.Balanced, PowerMode.Performance));
-        Assert.Equal("FAN SESİ: SESSİZ · GÜÇ: TASARRUF", DisplayText.Header(FanMode.Quiet, PowerMode.Efficiency));
-        Assert.Equal(["TASARRUF", "DENGELİ", "PERFORMANS"], Enum.GetValues<PowerMode>().Select(DisplayText.PowerModeLabel));
-        Assert.Equal(["SESSİZ", "DENGELİ", "PERFORMANS"], Enum.GetValues<FanMode>().Select(DisplayText.FanModeLabel));
+        Assert.Equal("FAN SESİ: DENGELİ · GÜÇ: PERFORMANS", DisplayText.Header(FanMode.Balanced, PowerMode.Performance, Lang.Tr));
+        Assert.Equal("FAN SESİ: SESSİZ · GÜÇ: TASARRUF", DisplayText.Header(FanMode.Quiet, PowerMode.Efficiency, Lang.Tr));
+        Assert.Equal(["TASARRUF", "DENGELİ", "PERFORMANS"], Enum.GetValues<PowerMode>().Select(x => DisplayText.PowerModeLabel(x, Lang.Tr)));
+        Assert.Equal(["SESSİZ", "DENGELİ", "PERFORMANS"], Enum.GetValues<FanMode>().Select(x => DisplayText.FanModeLabel(x, Lang.Tr)));
     }
 
     [Fact]
     public void FanRowTexts()
     {
-        Assert.Equal("%48", DisplayText.Percent(47.6));
+        Assert.Equal("%48", DisplayText.Percent(47.6, Lang.Tr));
         Assert.Equal("1120 rpm", DisplayText.Rpm(1120.4));
         Assert.Equal("— rpm", DisplayText.Rpm(null));
     }
@@ -86,7 +87,7 @@ public class DisplayTextTests
     [Fact]
     public void PumpProtected_RoleOrPumpLikeProbe()
     {
-        ChannelState Ch(ChannelRole role, ProbeClass? probe) => new("CPU Fan", "x", role, probe, 1000, 50, true);
+        ChannelState Ch(ChannelRole role, ProbeClass? probe) => new("CPU Fan", role, probe, 1000, 50, true);
         Assert.True(DisplayText.IsPumpProtected(Ch(ChannelRole.Pump, null)));
         Assert.True(DisplayText.IsPumpProtected(Ch(ChannelRole.Radiator, ProbeClass.PumpLike)));
         Assert.False(DisplayText.IsPumpProtected(Ch(ChannelRole.Radiator, ProbeClass.Fan)));
@@ -95,29 +96,29 @@ public class DisplayTextTests
     [Fact]
     public void AlertLine_TimeAndText_LabelPerKind()
     {
-        var e = new AlertEvent(new DateTime(2026, 12, 13, 9, 5, 59), AlertKind.ProbeFailed, "Ölçüm başarısız.");
-        Assert.Equal("09:05  Ölçüm başarısız.", DisplayText.AlertLine(e));
-        Assert.Equal("ÖLÇÜM", DisplayText.AlertLabel(AlertKind.ProbeFailed));
-        Assert.Equal("İLK TANIMA", DisplayText.AlertLabel(AlertKind.FirstRun));
-        Assert.Equal("KABLO", DisplayText.AlertLabel(AlertKind.Cable));
-        Assert.Equal("POMPA DURDU", DisplayText.AlertLabel(AlertKind.PumpStopped));
-        Assert.Equal("SICAKLIK", DisplayText.AlertLabel(AlertKind.Temperature));
-        Assert.Equal("ACİL DURUM", DisplayText.AlertLabel(AlertKind.Emergency));
+        var e = new AlertEvent(new DateTime(2026, 12, 13, 9, 5, 59), AlertKind.ProbeFailed, Phrase.Of("wiring_probe_failed"));
+        Assert.Equal("09:05  Fan girişleri ölçülemedi — fanlar %100.", DisplayText.AlertLine(e, Lang.Tr));
+        Assert.Equal("ÖLÇÜM", DisplayText.AlertLabel(AlertKind.ProbeFailed, Lang.Tr));
+        Assert.Equal("İLK TANIMA", DisplayText.AlertLabel(AlertKind.FirstRun, Lang.Tr));
+        Assert.Equal("KABLO", DisplayText.AlertLabel(AlertKind.Cable, Lang.Tr));
+        Assert.Equal("POMPA DURDU", DisplayText.AlertLabel(AlertKind.PumpStopped, Lang.Tr));
+        Assert.Equal("SICAKLIK", DisplayText.AlertLabel(AlertKind.Temperature, Lang.Tr));
+        Assert.Equal("ACİL DURUM", DisplayText.AlertLabel(AlertKind.Emergency, Lang.Tr));
     }
     [Fact]
     public void ProbeLabel_PerClass()
     {
-        Assert.Equal("ÖLÇÜM: POMPA", DisplayText.ProbeLabel(ProbeClass.PumpLike));
-        Assert.Equal("ÖLÇÜM: FAN", DisplayText.ProbeLabel(ProbeClass.Fan));
-        Assert.Equal("ÖLÇÜM: BOŞ", DisplayText.ProbeLabel(ProbeClass.Empty));
-        Assert.Equal("ÖLÇÜM: ?", DisplayText.ProbeLabel(ProbeClass.Unknown));
-        Assert.Equal("ÖLÇÜM: ?", DisplayText.ProbeLabel(null)); // before the first probe
+        Assert.Equal("ÖLÇÜM: POMPA", DisplayText.ProbeLabel(ProbeClass.PumpLike, Lang.Tr));
+        Assert.Equal("ÖLÇÜM: FAN", DisplayText.ProbeLabel(ProbeClass.Fan, Lang.Tr));
+        Assert.Equal("ÖLÇÜM: BOŞ", DisplayText.ProbeLabel(ProbeClass.Empty, Lang.Tr));
+        Assert.Equal("ÖLÇÜM: ?", DisplayText.ProbeLabel(ProbeClass.Unknown, Lang.Tr));
+        Assert.Equal("ÖLÇÜM: ?", DisplayText.ProbeLabel(null, Lang.Tr)); // before the first probe
     }
 
     [Fact]
     public void ShowOnFansPage_SpinningOrNotEmpty()
     {
-        ChannelState Ch(ChannelRole role, double? rpm) => new("System Fan #3", "x", role, ProbeClass.Empty, rpm, 0, false);
+        ChannelState Ch(ChannelRole role, double? rpm) => new("System Fan #3", role, ProbeClass.Empty, rpm, 0, false);
         Assert.True(DisplayText.ShowOnFansPage(Ch(ChannelRole.Case, 0)));
         Assert.True(DisplayText.ShowOnFansPage(Ch(ChannelRole.Empty, 640)));
         Assert.False(DisplayText.ShowOnFansPage(Ch(ChannelRole.Empty, 0)));
@@ -129,7 +130,7 @@ public class DisplayTextTests
     public void ShowOnDashboard_ManagedAndSpinningOrPump()
     {
         ChannelState Ch(ChannelRole role, ProbeClass? probe, double? rpm, bool managed = true) =>
-            new("System Fan #3", "x", role, probe, rpm, 25, managed);
+            new("System Fan #3", role, probe, rpm, 25, managed);
         Assert.True(DisplayText.ShowOnDashboard(Ch(ChannelRole.Case, ProbeClass.Fan, 634)));
         Assert.False(DisplayText.ShowOnDashboard(Ch(ChannelRole.Case, ProbeClass.Empty, 0))); // empty header
         Assert.False(DisplayText.ShowOnDashboard(Ch(ChannelRole.Case, ProbeClass.Empty, null)));
@@ -141,7 +142,7 @@ public class DisplayTextTests
     [Fact]
     public void EmptyHeaderBlock_ProbedEmptyAndNotListedAbove()
     {
-        ChannelState Ch(ChannelRole role, ProbeClass? probe, double? rpm) => new("System Fan #3", "x", role, probe, rpm, 0, false);
+        ChannelState Ch(ChannelRole role, ProbeClass? probe, double? rpm) => new("System Fan #3", role, probe, rpm, 0, false);
         Assert.True(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Empty, ProbeClass.Empty, 0)));
         Assert.True(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Empty, ProbeClass.Empty, null)));
         Assert.False(DisplayText.ShowAsEmptyHeader(Ch(ChannelRole.Case, ProbeClass.Empty, 0))); // in the main list
@@ -153,9 +154,9 @@ public class DisplayTextTests
     [Fact]
     public void RunningNote_OnlyWhenShownRoleDiffersFromRunRole()
     {
-        Assert.Equal("ŞU AN: Pompa", DisplayText.RunningNote(ChannelRole.Radiator, ChannelRole.Pump));
-        Assert.Equal("ŞU AN: Boş", DisplayText.RunningNote(ChannelRole.Case, ChannelRole.Empty));
-        Assert.Null(DisplayText.RunningNote(ChannelRole.Pump, ChannelRole.Pump));
+        Assert.Equal("ŞU AN: Pompa", DisplayText.RunningNote(ChannelRole.Radiator, ChannelRole.Pump, Lang.Tr));
+        Assert.Equal("ŞU AN: Boş", DisplayText.RunningNote(ChannelRole.Case, ChannelRole.Empty, Lang.Tr));
+        Assert.Null(DisplayText.RunningNote(ChannelRole.Pump, ChannelRole.Pump, Lang.Tr));
     }
 
     [Fact]
@@ -182,7 +183,7 @@ public class DisplayTextTests
         Assert.Equal(
             "\"Doğru, kaydet\" bu atamayı kaydeder ve elle seçtiğiniz rollerin (Pompa dahil) yerine geçer: "
             + "CPU_FAN → Pompa · PUMP_FAN → Radyatör fanları · SYS_FAN1 → Kasa fanları",
-            DisplayText.ProposalText(roles));
+            DisplayText.ProposalText(roles, Lang.Tr));
     }
 
     [Fact]
@@ -199,9 +200,9 @@ public class DisplayTextTests
     public void LightingAndSettingsLabels()
     {
         Assert.Equal(["SICAKLIK", "SABİT", "NEFES", "KAPALI"],
-            Enum.GetValues<LightEffect>().Select(DisplayText.EffectLabel));
-        Assert.Equal(["SAKİN", "NORMAL", "HIZLI"], Enum.GetValues<ResponseSpeed>().Select(DisplayText.ResponseLabel));
-        Assert.Equal(["SOĞUK · ALTI", "ILIK", "SICAK · ÜSTÜ"], Enumerable.Range(0, 3).Select(DisplayText.StopLabel));
+            Enum.GetValues<LightEffect>().Select(x => DisplayText.EffectLabel(x, Lang.Tr)));
+        Assert.Equal(["SAKİN", "NORMAL", "HIZLI"], Enum.GetValues<ResponseSpeed>().Select(x => DisplayText.ResponseLabel(x, Lang.Tr)));
+        Assert.Equal(["SOĞUK · ALTI", "ILIK", "SICAK · ÜSTÜ"], Enumerable.Range(0, 3).Select(x => DisplayText.StopLabel(x, Lang.Tr)));
     }
 
     [Fact]
@@ -226,7 +227,7 @@ public class DisplayTextTests
     public void StopsFromInput_Valid_BuildsStops()
     {
         var colors = ColorZones.DefaultStops.Select(s => s.Color).ToArray();
-        Assert.Null(DisplayText.StopsFromInput([" 60", "70°", "90"], colors, out var stops));
+        Assert.Null(DisplayText.StopsFromInput([" 60", "70°", "90"], colors, out var stops)?.Render(Lang.Tr));
         Assert.Equal([new ColorStop(60, colors[0]), new ColorStop(70, colors[1]), new ColorStop(90, colors[2])], stops);
     }
 
@@ -235,15 +236,15 @@ public class DisplayTextTests
     {
         var colors = ColorZones.DefaultStops.Select(s => s.Color).ToArray();
         Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.",
-            DisplayText.StopsFromInput(["65", "68", "85"], colors, out var stops));
+            DisplayText.StopsFromInput(["65", "68", "85"], colors, out var stops)?.Render(Lang.Tr));
         Assert.Null(stops);
         Assert.Equal("Sıcaklıklar artan sırada ve en az 5 °C arayla olmalı.",
-            DisplayText.StopsFromInput(["75", "65", "85"], colors, out _));
-        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["25", "65", "85"], colors, out _));
+            DisplayText.StopsFromInput(["75", "65", "85"], colors, out _)?.Render(Lang.Tr));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["25", "65", "85"], colors, out _)?.Render(Lang.Tr));
         // Not a whole number (empty, text, decimals): the range message, never a NaN that would pass validation.
-        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["", "75", "85"], colors, out _));
-        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["abc", "75", "85"], colors, out _));
-        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["65.5", "75", "85"], colors, out _));
-        Assert.Equal("Üç renk durağı olmalı.", DisplayText.StopsFromInput(["65", "75"], colors, out _));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["", "75", "85"], colors, out _)?.Render(Lang.Tr));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["abc", "75", "85"], colors, out _)?.Render(Lang.Tr));
+        Assert.Equal("Sıcaklıklar 30–100 °C arasında olmalı.", DisplayText.StopsFromInput(["65.5", "75", "85"], colors, out _)?.Render(Lang.Tr));
+        Assert.Equal("Üç renk durağı olmalı.", DisplayText.StopsFromInput(["65", "75"], colors, out _)?.Render(Lang.Tr));
     }
 }

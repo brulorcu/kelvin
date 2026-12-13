@@ -5,10 +5,13 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Navigation;
+using Kelvin.App.Localization;
 using Kelvin.App.Pages;
 using Kelvin.App.Services;
 using Kelvin.Core.Alerts;
+using Kelvin.Core.Display;
 using Kelvin.Core.Engine;
+using Kelvin.Core.Localization;
 
 namespace Kelvin.App;
 
@@ -37,6 +40,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         host.Updated += OnHostUpdated;
         host.HardwareFaultChanged += OnHardwareFaultChanged;
+        Loc.Instance.Changed += OnLanguageChanged;
         Loaded += (_, _) =>
         {
             NavDashboard.IsChecked = true;
@@ -72,6 +76,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         _host.Updated -= OnHostUpdated;
         _host.HardwareFaultChanged -= OnHardwareFaultChanged;
+        Loc.Instance.Changed -= OnLanguageChanged;
         var tray = _tray;
         _tray = null;
         try { tray?.Dispose(); } catch (Exception ex) { Log.Error(ex, "Tepsi simgesi kapatılamadı"); }
@@ -86,6 +91,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             ApplyStrips();
             if (_host.HardwareFault is { } fault) _tray?.Update(_host.Latest, fault);
         });
+
+    /// <summary>The language changed: rebuild the strips (titles and buttons) and relabel the tray.</summary>
+    private void OnLanguageChanged()
+    {
+        _strips = [];
+        StripHost.Children.Clear();
+        _stripTexts.Clear();
+        ApplyStrips();
+        _tray?.ApplyLanguage();
+        _tray?.Update(_host.Latest, _host.HardwareFault);
+    }
 
     private void ApplyState(EngineState state)
     {
@@ -132,7 +148,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void ApplyStrips()
     {
         bool msi = _host.MsiConflicts.Count > 0 && !_msiClosed;
-        var strips = AlertStrips.For(_host.Latest, _host.HardwareFault, msi);
+        var strips = AlertStrips.For(_host.Latest, _host.HardwareFault, msi, Loc.Current);
         if (strips.SequenceEqual(_strips)) return;
 
         if (AlertStrips.SameLayout(strips, _strips) && _stripTexts.Count == strips.Count)
@@ -159,8 +175,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var row = new DockPanel { LastChildFill = true };
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-        if (strip.CanConfirm) actions.Children.Add(StripButton("Doğru, kaydet", "HudButton", () => _host.ConfirmWiring()));
-        if (strip.CanFix) actions.Children.Add(StripButton("Elle düzelt", "HudButtonGhost", OpenRoleFix));
+        if (strip.CanConfirm) actions.Children.Add(StripButton(Loc.T("strip_confirm"), "HudButton", () => _host.ConfirmWiring()));
+        if (strip.CanFix) actions.Children.Add(StripButton(Loc.T("strip_fix"), "HudButtonGhost", OpenRoleFix));
         if (strip.Closable)
         {
             var close = StripButton("\uE711", "HudButtonGhost", () =>
@@ -169,7 +185,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 ApplyStrips();
             });
             close.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"); // the ✕ glyph
-            AutomationProperties.SetName(close, "Kapat");
+            AutomationProperties.SetName(close, Loc.T("strip_close"));
             actions.Children.Add(close);
         }
         DockPanel.SetDock(actions, Dock.Right);
@@ -205,18 +221,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void NotifyRaises(EngineState state)
     {
         foreach (var alert in AlertLog.NewSince(state.Alerts, _lastAlert))
-            if (BalloonTitle(alert.Kind) is { } title) _tray?.Notify(title, alert.Text);
+            if (ShowsBalloon(alert.Kind)) _tray?.Notify(DisplayText.AlertLabel(alert.Kind, Loc.Current), alert.Text.Render(Loc.Current));
         if (state.Alerts.Count > 0) _lastAlert = state.Alerts[0];
     }
 
-    private static string? BalloonTitle(AlertKind kind) => kind switch
-    {
-        AlertKind.Cable => "KABLO",
-        AlertKind.PumpStopped => "POMPA DURDU",
-        AlertKind.Temperature => "SICAKLIK",
-        AlertKind.Emergency => "ACİL DURUM",
-        _ => null, // İLK TANIMA and ÖLÇÜM show in the window only
-    };
+    /// <summary>KABLO, POMPA DURDU, SICAKLIK and ACİL DURUM get a balloon; İLK TANIMA and ÖLÇÜM show in the window only.</summary>
+    private static bool ShowsBalloon(AlertKind kind) =>
+        kind is AlertKind.Cable or AlertKind.PumpStopped or AlertKind.Temperature or AlertKind.Emergency;
 
     protected override void OnClosing(CancelEventArgs e)
     {

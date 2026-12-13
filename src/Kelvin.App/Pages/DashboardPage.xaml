@@ -2,6 +2,7 @@
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:controls="clr-namespace:Kelvin.App.Controls"
+      xmlns:l="clr-namespace:Kelvin.App.Localization"
       Foreground="{StaticResource HudTextBrush}">
     <Page.Resources>
         <!-- Small upper-case section label, as in the mockup (".lbl"). -->
@@ -56,7 +57,7 @@
                         <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" />
                         <Border x:Name="ProtectedTag" BorderBrush="{StaticResource HudPumpBrush}" BorderThickness="1"
                                 Padding="4,0" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
-                            <TextBlock Text="KORUMALI" FontFamily="{StaticResource HudFontMono}" FontSize="9"
+                            <TextBlock Text="{l:Loc dash_protected}" FontFamily="{StaticResource HudFontMono}" FontSize="9"
                                        Foreground="{StaticResource HudPumpBrush}" />
                         </Border>
                     </StackPanel>
@@ -110,7 +111,7 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding Header}" Style="{StaticResource HudLabel}" FontSize="11"
                            Foreground="{StaticResource HudSecondaryBrush}" />
-                <TextBlock Text="KELVIN // CANLI" Style="{StaticResource HudLabel}" FontSize="11"
+                <TextBlock Text="{l:Loc dash_live}" Style="{StaticResource HudLabel}" FontSize="11"
                            Foreground="{StaticResource HudSecondaryBrush}" />
             </DockPanel>
 
@@ -124,12 +125,12 @@
 
                 <Border Grid.Column="0" Style="{StaticResource HudPanel}">
                     <Grid>
-                        <TextBlock Text="İŞLEMCİ" Style="{StaticResource GaugeTag}" />
+                        <TextBlock Text="{l:Loc dash_cpu}" Style="{StaticResource GaugeTag}" />
                         <StackPanel Margin="0,8,0,0">
                             <controls:RingGauge HorizontalAlignment="Center" Value="{Binding CpuValue}" Maximum="100"
                                                 ArcBrush="{Binding CpuBrush}" Text="{Binding CpuText}"
                                                 SubText="{Binding CpuSubText}" Caption="{Binding CpuCaption}"
-                                                AutomationProperties.Name="İşlemci sıcaklığı" />
+                                                AutomationProperties.Name="{l:Loc dash_cpu_gauge}" />
                             <controls:Sparkline Height="28" Margin="0,10,0,0" Values="{Binding CpuValues}"
                                                 Stroke="{Binding CpuBrush}" />
                         </StackPanel>
@@ -138,12 +139,12 @@
 
                 <Border Grid.Column="2" Style="{StaticResource HudPanel}">
                     <Grid>
-                        <TextBlock Text="EKRAN KARTI" Style="{StaticResource GaugeTag}" />
+                        <TextBlock Text="{l:Loc dash_gpu}" Style="{StaticResource GaugeTag}" />
                         <StackPanel Margin="0,8,0,0">
                             <controls:RingGauge HorizontalAlignment="Center" Value="{Binding GpuValue}" Maximum="100"
                                                 ArcBrush="{Binding GpuBrush}" Text="{Binding GpuText}"
                                                 SubText="{Binding GpuSubText}" Caption="{Binding GpuCaption}"
-                                                AutomationProperties.Name="Ekran kartı sıcaklığı" />
+                                                AutomationProperties.Name="{l:Loc dash_gpu_gauge}" />
                             <controls:Sparkline Height="28" Margin="0,10,0,0" Values="{Binding GpuValues}"
                                                 Stroke="{Binding GpuBrush}" />
                         </StackPanel>
@@ -165,24 +166,24 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="GÜÇ" Style="{StaticResource SectionLabel}" />
+                    <TextBlock Text="{l:Loc dash_power}" Style="{StaticResource SectionLabel}" />
                     <ItemsControl ItemsSource="{Binding PowerModes}" Tag="DashPower" Focusable="False"
                                   ItemTemplate="{StaticResource ModeSegment}" ItemsPanel="{StaticResource SegmentPanel}"
-                                  AutomationProperties.Name="Güç" />
+                                  AutomationProperties.Name="{l:Loc dash_power_name}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="FAN SESİ" Style="{StaticResource SectionLabel}" />
+                    <TextBlock Text="{l:Loc dash_fan}" Style="{StaticResource SectionLabel}" />
                     <ItemsControl ItemsSource="{Binding FanModes}" Tag="DashFan" Focusable="False"
                                   ItemTemplate="{StaticResource ModeSegment}" ItemsPanel="{StaticResource SegmentPanel}"
-                                  AutomationProperties.Name="Fan sesi" />
+                                  AutomationProperties.Name="{l:Loc dash_fan_name}" />
                 </StackPanel>
             </Grid>
 
             <!-- Recent alerts (the engine's snapshot, newest first) -->
-            <TextBlock Text="SON UYARILAR" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="{l:Loc dash_alerts}" Style="{StaticResource SectionLabel}" />
             <Border Style="{StaticResource HudPanel}" Padding="12,8">
                 <Grid>
-                    <TextBlock Text="Uyarı yok." Foreground="{StaticResource HudSecondaryBrush}">
+                    <TextBlock Text="{l:Loc dash_no_alerts}" Foreground="{StaticResource HudSecondaryBrush}">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource HudValue}">
                                 <Style.Triggers>

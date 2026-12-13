@@ -3,6 +3,7 @@ using Kelvin.Core.Display;
 using Kelvin.Core.Fans;
 using Kelvin.Core.Hardware;
 using Kelvin.Core.Lighting;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Safety;
 using Kelvin.Core.Settings;
 using Kelvin.Core.Wiring;
@@ -56,7 +57,7 @@ public sealed class ControlEngine
     private double _secondsSinceProbeEnd;
     private bool _pumpStopped;
     /// <summary>KABLO text of a runtime check (1 or 3) that fired; shown until a probe or a valid manual assignment settles it.</summary>
-    private string? _suspectMessage;
+    private Phrase? _suspectMessage;
 
     /// <summary>The valid colour stops the zones were built from; null while the saved stops are invalid.</summary>
     private ColorStop[]? _zoneStops;
@@ -140,7 +141,7 @@ public sealed class ControlEngine
         // 3. Safety and the temperature warning on raw values; the warning never changes fan speeds.
         var safety = _safety.Update(cpuRaw, gpuRaw, seconds);
         bool hot = _temperature.Update(cpuRaw, gpuRaw, seconds);
-        string hotText = hot ? _temperature.Text(cpuRaw, gpuRaw) : "";
+        Phrase hotText = hot ? _temperature.Text(cpuRaw, gpuRaw) : Phrase.Empty;
 
         // 4./5. Probe, or the runtime wiring check.
         // Before the first decision the probe is about to run everything at 100%; its decision, not a runtime
@@ -179,7 +180,7 @@ public sealed class ControlEngine
             }
 
             channels.Add(new ChannelState(
-                id, ChannelRoles.DisplayName(runAs), runAs, probe, reading?.Rpm,
+                id, runAs, probe, reading?.Rpm,
                 target ?? reading?.Percent ?? 0, managed));
         }
 
@@ -194,7 +195,7 @@ public sealed class ControlEngine
         _cableRaised = wiring.CableWarning;
         if (hot && !_temperatureRaised) Raise(AlertKind.Temperature, hotText);
         _temperatureRaised = hot;
-        if (safety.Emergency && !_emergencyRaised) Raise(AlertKind.Emergency, "Acil durum: bütün fanlar %100");
+        if (safety.Emergency && !_emergencyRaised) Raise(AlertKind.Emergency, Phrase.Of("text_emergency"));
         _emergencyRaised = safety.Emergency;
 
         return new EngineState(
@@ -219,7 +220,7 @@ public sealed class ControlEngine
         {
             Send(id, 100);
             var role = roles.TryGetValue(id, out var r) ? r : ChannelRoles.LegacyRoleOf(id);
-            channels.Add(new ChannelState(id, ChannelRoles.DisplayName(role), role, ProbeOf(id), null, 100, true));
+            channels.Add(new ChannelState(id, role, ProbeOf(id), null, 100, true));
         }
         ResetRegulators(100);
 
@@ -278,7 +279,7 @@ public sealed class ControlEngine
         var result = _monitor.Update(fans, roles, _commanded, seconds);
         // Latched until a Pump-role header really spins: a role change resets the monitor's counters, not the stop.
         bool stopped = result.PumpStopped || (_pumpStopped && !PumpSpins(fans, roles));
-        if (stopped && !_pumpStopped) Raise(AlertKind.PumpStopped, "Pompa durdu: bütün fanlar %100.");
+        if (stopped && !_pumpStopped) Raise(AlertKind.PumpStopped, Phrase.Of("text_pump_stopped"));
         else if (!stopped && _pumpStopped) Log?.Invoke("Pompa yeniden dönüyor.");
         _pumpStopped = stopped;
 
@@ -292,8 +293,8 @@ public sealed class ControlEngine
             if (_held.Add(id))
             {
                 _suspectMessage = pumpHeader
-                    ? "Pompa girişinde fan var gibi görünüyor."    // check 3
-                    : $"{id} girişinde pompa var gibi görünüyor."; // check 1
+                    ? Phrase.Of("wiring_fan_on_pump")         // check 3
+                    : Phrase.Of("wiring_pump_on", id); // check 1
                 Log?.Invoke($"{id} %100, yeniden ölçülecek: {_suspectMessage}"); // the KABLO alert itself is raised once by the tick
             }
             _reprobeWanted = true;
@@ -322,7 +323,7 @@ public sealed class ControlEngine
         if (changed)
             Log?.Invoke($"Kablo kararı: {decision.Status}; " +
                 string.Join(", ", decision.Effective.OrderBy(r => r.Key).Select(r => $"{r.Key}={r.Value}")) +
-                (decision.Message.Length > 0 ? $" — {decision.Message}" : ""));
+                (decision.Message.IsEmpty ? "" : $" — {decision.Message}"));
 
         if (decision.Status != old?.Status && decision.Status is WiringStatus.FirstRun or WiringStatus.ProbeFailed)
             Raise(decision.Status == WiringStatus.FirstRun ? AlertKind.FirstRun : AlertKind.ProbeFailed, decision.Message);
@@ -388,7 +389,7 @@ public sealed class ControlEngine
             status,
             status is WiringStatus.Mismatch or WiringStatus.PumpMissing,
             !probing && _decision?.CanConfirm == true,
-            _decision?.Message ?? "",
+            _decision?.Message ?? Phrase.Empty,
             roles,
             _lastProbe ?? new Dictionary<string, ProbeClass>());
     }
@@ -401,7 +402,7 @@ public sealed class ControlEngine
         var settings = _settings();
         var roles = EffectiveRoles(ChannelIds(), settings);
         settings.ChannelAssignments = new Dictionary<string, ChannelRole>(roles);
-        SetDecision(new WiringDecision(WiringStatus.Match, new Dictionary<string, ChannelRole>(roles), false, ""));
+        SetDecision(new WiringDecision(WiringStatus.Match, new Dictionary<string, ChannelRole>(roles), false, Phrase.Empty));
         SettingsChanged?.Invoke();
     }
 
@@ -672,11 +673,11 @@ public sealed class ControlEngine
     // ---- Alerts ----
 
     /// <summary>Adds the raise to the in-memory log and writes it to <see cref="Log"/>, once.</summary>
-    private void Raise(AlertKind kind, string text)
+    private void Raise(AlertKind kind, Phrase text)
     {
         _alertLog.Add(new AlertEvent(_clock(), kind, text));
         _alerts = _alertLog.Items.ToArray();
-        Log?.Invoke($"UYARI {DisplayText.AlertLabel(kind)}: {text}");
+        Log?.Invoke($"UYARI {DisplayText.AlertLabel(kind, Lang.Tr)}: {text}"); // the diagnostic log stays Turkish
     }
 
     // ---- Helpers ----
@@ -712,8 +713,8 @@ public sealed class ControlEngine
     private EngineState EmptyState() => new(
         new SensorSnapshot(null, null, null, null, [], []),
         null, null, new SafetyState(false, false, false), [],
-        new WiringState(_probe is not null || _decision is null, _decision?.Status ?? WiringStatus.Match, false, false, "",
+        new WiringState(_probe is not null || _decision is null, _decision?.Status ?? WiringStatus.Match, false, false, Phrase.Empty,
             new Dictionary<string, ChannelRole>(), new Dictionary<string, ProbeClass>()),
         false, FanMode.Balanced, PowerMode.Balanced, false,
-        null, null, null, null, _lightColor, false, "", _alerts);
+        null, null, null, null, _lightColor, false, Phrase.Empty, _alerts);
 }

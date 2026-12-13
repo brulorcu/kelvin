@@ -1,3 +1,4 @@
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 
 namespace Kelvin.Core.Wiring;
@@ -16,28 +17,28 @@ public static class WiringPlanner
             var fallback = saved is not null
                 ? Copy(saved)
                 : probe.Keys.ToDictionary(id => id, ChannelRoles.LegacyRoleOf);
-            return new(WiringStatus.ProbeFailed, fallback, false, "Fan girişleri ölçülemedi — fanlar %100.");
+            return new(WiringStatus.ProbeFailed, fallback, false, Phrase.Of("wiring_probe_failed"));
         }
 
         if (saved is null)
-            return new(WiringStatus.FirstRun, DefaultAssignment(probe), true, "Donanım tanındı. Doğru mu?");
+            return new(WiringStatus.FirstRun, DefaultAssignment(probe), true, Phrase.Of("wiring_first_run"));
 
         var pumpLike = probe.Where(p => p.Value == ProbeClass.PumpLike).Select(p => p.Key).ToList();
         if (pumpLike.Count == 0)
-            return new(WiringStatus.PumpMissing, Copy(saved), false, "Pompa bulunamadı — pompa kablosunu kontrol et.");
+            return new(WiringStatus.PumpMissing, Copy(saved), false, Phrase.Of("wiring_pump_missing"));
 
         var savedPumps = saved.Where(s => s.Value == ChannelRole.Pump).Select(s => s.Key).ToList();
         var pumpsSavedAsPump = pumpLike.All(id => saved.GetValueOrDefault(id, ChannelRole.Empty) == ChannelRole.Pump);
         var savedPumpsStillPump = savedPumps.All(id =>
             probe.GetValueOrDefault(id, ProbeClass.Unknown) is ProbeClass.PumpLike or ProbeClass.Unknown);
         if (pumpsSavedAsPump && savedPumpsStillPump)
-            return new(WiringStatus.Match, Copy(saved), false, "");
+            return new(WiringStatus.Match, Copy(saved), false, Phrase.Empty);
 
         return new(
             WiringStatus.Mismatch,
             Propose(probe, saved, pumpLike),
             true,
-            $"Kablolar değişmiş görünüyor: pompa artık {string.Join(", ", pumpLike)} girişinde.");
+            Phrase.Of("wiring_mismatch", string.Join(", ", pumpLike)));
     }
 
     public static Dictionary<string, ChannelRole> DefaultAssignment(IReadOnlyDictionary<string, ProbeClass> probe) =>

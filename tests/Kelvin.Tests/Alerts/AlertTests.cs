@@ -1,4 +1,5 @@
 using Kelvin.Core.Alerts;
+using Kelvin.Core.Localization;
 
 namespace Kelvin.Tests.Alerts;
 
@@ -10,17 +11,17 @@ public class AlertTests
         var log = new AlertLog();
         var t0 = new DateTime(2026, 12, 12, 10, 0, 0);
         for (var i = 0; i < 25; i++)
-            log.Add(new AlertEvent(t0.AddMinutes(i), AlertKind.Temperature, $"olay {i}"));
+            log.Add(new AlertEvent(t0.AddMinutes(i), AlertKind.Temperature, Phrase.Of($"olay {i}")));
 
         Assert.Equal(20, log.Items.Count);
-        Assert.Equal("olay 24", log.Items[0].Text);
-        Assert.Equal("olay 5", log.Items[19].Text);
+        Assert.Equal("olay 24", log.Items[0].Text.Key);
+        Assert.Equal("olay 5", log.Items[19].Text.Key);
     }
 
     private static readonly DateTime T0 = new(2026, 12, 12, 10, 0, 0);
 
     private static AlertEvent Event(int minute, AlertKind kind = AlertKind.Temperature) =>
-        new(T0.AddMinutes(minute), kind, $"olay {minute}");
+        new(T0.AddMinutes(minute), kind, Phrase.Of($"olay {minute}"));
 
     [Fact]
     public void NewSince_NoMarker_ReturnsAllOldestFirst()
@@ -75,8 +76,8 @@ public class AlertTests
         var fresh = AlertLog.NewSince(log.Items, marker);
 
         Assert.Equal(20, fresh.Count);
-        Assert.Equal("olay 1", fresh[0].Text);
-        Assert.Equal("olay 20", fresh[19].Text);
+        Assert.Equal("olay 1", fresh[0].Text.Key);
+        Assert.Equal("olay 20", fresh[19].Text.Key);
     }
 
     [Fact]
@@ -87,7 +88,8 @@ public class AlertTests
             Assert.False(w.Update(91, 60, 1));
         Assert.True(w.Update(91, 60, 1));
         Assert.True(w.Active);
-        Assert.Equal("İşlemci 91° — 10 sn'dir yüksek.", w.Text(91, 60));
+        Assert.Equal("İşlemci 91° — 10 sn'dir yüksek.", w.Text(91, 60).Render(Lang.Tr));
+        Assert.Equal("CPU 91° — high for 10 s.", w.Text(91, 60).Render(Lang.En));
     }
 
     [Fact]
@@ -96,7 +98,8 @@ public class AlertTests
         var w = new TemperatureWarning();
         for (var i = 0; i < 10; i++) w.Update(60, 86, 1);
         Assert.True(w.Active);
-        Assert.Equal("Ekran kartı 86° — 10 sn'dir yüksek.", w.Text(60, 86));
+        Assert.Equal("Ekran kartı 86° — 10 sn'dir yüksek.", w.Text(60, 86).Render(Lang.Tr));
+        Assert.Equal("GPU 86° — high for 10 s.", w.Text(60, 86).Render(Lang.En));
     }
 
     [Fact]

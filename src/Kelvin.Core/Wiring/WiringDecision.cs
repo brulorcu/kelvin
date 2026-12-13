@@ -1,3 +1,4 @@
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 
 namespace Kelvin.Core.Wiring;
@@ -9,4 +10,4 @@ public sealed record WiringDecision(
     WiringStatus Status,
     IReadOnlyDictionary<string, ChannelRole> Effective,
     bool CanConfirm,
-    string Message);
+    Phrase Message);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Kelvin.Core.Fans;
 using Kelvin.Core.Lighting;
+using Kelvin.Core.Localization;
 
 namespace Kelvin.Core.Settings;
 
@@ -71,6 +72,7 @@ public sealed class SettingsStore
     private static AppSettings Sanitize(AppSettings s)
     {
         s.SchemaVersion = 2;
+        s.Language = Languages.Normalize(s.Language);
 
         var modes = new Dictionary<FanMode, FanModeCurves>();
         foreach (var mode in Enum.GetValues<FanMode>())

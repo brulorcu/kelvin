@@ -1,6 +1,7 @@
 <Page x:Class="Kelvin.App.Pages.SettingsPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:l="clr-namespace:Kelvin.App.Localization"
       Foreground="{StaticResource HudTextBrush}">
     <Page.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -35,7 +36,7 @@
 
         <!-- "HER ZAMAN AÇIK" + lock glyph (Segoe Fluent Icons E72E). -->
         <StackPanel x:Key="AlwaysOn" x:Shared="False" Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock Text="HER ZAMAN AÇIK" Style="{StaticResource HudLabel}" VerticalAlignment="Center" />
+            <TextBlock Text="{l:Loc set_always_on}" Style="{StaticResource HudLabel}" VerticalAlignment="Center" />
             <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"
                        Foreground="{StaticResource HudMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
         </StackPanel>
@@ -48,16 +49,22 @@
                 <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" />
             </Border>
 
+            <!-- DİL / LANGUAGE: shown in both languages so it can be found in either -->
+            <TextBlock Text="{l:Loc set_language}" Style="{StaticResource SectionLabel}" Margin="0,4,0,6" />
+            <ItemsControl ItemsSource="{Binding LanguageChoices}" Tag="Language" Focusable="False" Width="420"
+                          HorizontalAlignment="Left" ItemTemplate="{StaticResource Segment}"
+                          ItemsPanel="{StaticResource SegmentPanel}" AutomationProperties.Name="{l:Loc set_language_name}" />
+
             <!-- BAŞLANGIÇ -->
-            <TextBlock Text="BAŞLANGIÇ" Style="{StaticResource SectionLabel}" Margin="0,4,0,6" />
+            <TextBlock Text="{l:Loc set_startup}" Style="{StaticResource SectionLabel}" />
             <Border Style="{StaticResource Row}">
                 <DockPanel>
                     <ToggleButton DockPanel.Dock="Right" Style="{StaticResource HudToggle}" Margin="12,0,0,0"
                                   IsChecked="{Binding StartWithWindows, Mode=TwoWay}" IsEnabled="{Binding StartupIdle}"
-                                  AutomationProperties.Name="Windows açılınca Kelvin'i başlat" />
+                                  AutomationProperties.Name="{l:Loc set_start_with_windows}" />
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="Windows açılınca Kelvin'i başlat" FontSize="12" />
-                        <TextBlock Text="Kelvin kapalıyken fanları anakart yönetir." Style="{StaticResource HudLabel}"
+                        <TextBlock Text="{l:Loc set_start_with_windows}" FontSize="12" />
+                        <TextBlock Text="{l:Loc set_start_note}" Style="{StaticResource HudLabel}"
                                    TextWrapping="Wrap" Margin="0,3,0,0" />
                     </StackPanel>
                 </DockPanel>
@@ -66,49 +73,49 @@
                 <DockPanel>
                     <ToggleButton DockPanel.Dock="Right" Style="{StaticResource HudToggle}" Margin="12,0,0,0"
                                   IsChecked="{Binding MinimizeToTray, Mode=TwoWay}"
-                                  AutomationProperties.Name="Pencereyi kapatınca tepsiye küçült" />
-                    <TextBlock Text="Pencereyi kapatınca tepsiye küçült" FontSize="12" VerticalAlignment="Center" />
+                                  AutomationProperties.Name="{l:Loc set_tray}" />
+                    <TextBlock Text="{l:Loc set_tray}" FontSize="12" VerticalAlignment="Center" />
                 </DockPanel>
             </Border>
 
             <!-- TEPKİ -->
-            <TextBlock Text="TEPKİ" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="{l:Loc set_response}" Style="{StaticResource SectionLabel}" />
             <ItemsControl ItemsSource="{Binding ResponseChoices}" Tag="Response" Focusable="False" Width="420"
                           HorizontalAlignment="Left" ItemTemplate="{StaticResource Segment}"
-                          ItemsPanel="{StaticResource SegmentPanel}" AutomationProperties.Name="Tepki" />
-            <TextBlock Text="Fanların sıcaklık değişimine ne kadar hızlı tepki vereceği." Style="{StaticResource HudLabel}"
+                          ItemsPanel="{StaticResource SegmentPanel}" AutomationProperties.Name="{l:Loc set_response_name}" />
+            <TextBlock Text="{l:Loc set_response_note}" Style="{StaticResource HudLabel}"
                        TextWrapping="Wrap" Margin="0,6,0,0" />
 
             <!-- UYARILAR: cannot be turned off -->
-            <TextBlock Text="UYARILAR" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="{l:Loc set_alerts}" Style="{StaticResource SectionLabel}" />
             <Border Style="{StaticResource LockedRow}">
                 <DockPanel>
                     <ContentControl DockPanel.Dock="Right" Content="{StaticResource AlwaysOn}" Focusable="False" />
-                    <TextBlock Text="Kablo değişikliği uyarısı" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Text="{l:Loc set_alert_cable}" FontSize="12" VerticalAlignment="Center" />
                 </DockPanel>
             </Border>
             <Border Style="{StaticResource LockedRow}">
                 <DockPanel>
                     <ContentControl DockPanel.Dock="Right" Content="{StaticResource AlwaysOn}" Focusable="False" />
-                    <TextBlock Text="Pompa durdu uyarısı" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Text="{l:Loc set_alert_pump}" FontSize="12" VerticalAlignment="Center" />
                 </DockPanel>
             </Border>
             <Border Style="{StaticResource LockedRow}">
                 <DockPanel>
                     <ContentControl DockPanel.Dock="Right" Content="{StaticResource AlwaysOn}" Focusable="False" />
-                    <TextBlock Text="Yüksek sıcaklık uyarısı" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Text="{l:Loc set_alert_temp}" FontSize="12" VerticalAlignment="Center" />
                 </DockPanel>
             </Border>
 
             <!-- IŞIK -->
-            <TextBlock Text="IŞIK" Style="{StaticResource SectionLabel}" />
-            <Button Style="{StaticResource HudButtonGhost}" Content="Işıkları ilk hâline döndür" HorizontalAlignment="Left"
+            <TextBlock Text="{l:Loc set_light}" Style="{StaticResource SectionLabel}" />
+            <Button Style="{StaticResource HudButtonGhost}" Content="{l:Loc set_restore_lights}" HorizontalAlignment="Left"
                     Command="{Binding RestoreLightsCommand}" IsEnabled="{Binding RgbAvailable}" />
             <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource HudLabel}" Foreground="{StaticResource HudSecondaryBrush}"
                        TextWrapping="Wrap" Margin="0,6,0,0" />
 
             <!-- HAKKINDA -->
-            <TextBlock Text="HAKKINDA" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="{l:Loc set_about}" Style="{StaticResource SectionLabel}" />
             <TextBlock Text="{Binding Version, StringFormat='Kelvin {0}'}" Style="{StaticResource HudValue}" />
         </StackPanel>
     </ScrollViewer>

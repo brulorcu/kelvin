@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Windows;
+using Kelvin.App.Localization;
 using Kelvin.App.Services;
+using Kelvin.Core.Localization;
 
 namespace Kelvin.App;
 
@@ -89,6 +92,8 @@ public partial class App : Application
         };
 
         _host = new EngineHost();
+        // The saved language, or the Windows display language; before any window or tray text exists.
+        Loc.Instance.Apply(Languages.Resolve(_host.Settings.Language, CultureInfo.CurrentUICulture));
         _host.Start();
 
         // Without a window and tray the user could neither see nor stop Kelvin: never keep controlling fans then.
@@ -104,7 +109,7 @@ public partial class App : Application
             Log.Error(ex, "Pencere veya tepsi simgesi açılamadı");
             Interlocked.Exchange(ref _exiting, 1);
             try { _host.StopBlocking(); } catch { } // the fans go back to BIOS before the message says so
-            System.Windows.MessageBox.Show($"Kelvin başlatılamadı: {ex.Message}. Fanlar BIOS denetimine bırakıldı.",
+            System.Windows.MessageBox.Show(Loc.F("app_start_failed", ex.Message),
                 "Kelvin", MessageBoxButton.OK, MessageBoxImage.Error);
             ExitNow();
         }

@@ -3,10 +3,12 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kelvin.App.Localization;
 using Kelvin.App.Services;
 using Kelvin.Core.Display;
 using Kelvin.Core.Engine;
 using Kelvin.Core.Lighting;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 
 namespace Kelvin.App.ViewModels;
@@ -64,13 +66,21 @@ public sealed partial class ColorChoice : ObservableObject
     public IRelayCommand OpenCommand { get; }
     public Brush Brush => Swatch.ToBrush(Color);
 
+    /// <summary>The square's accessible name, <c>Renk #RRGGBB</c>.</summary>
+    public string Name => Loc.F("light_color_of", Hex);
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Brush))]
     private Rgb _color;
 
-    [ObservableProperty] private string _hex;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Name))]
+    private string _hex;
     [ObservableProperty] private bool _hexInvalid;
     [ObservableProperty] private bool _isOpen;
+
+    /// <summary>Re-reads <see cref="Name"/> after the language changed.</summary>
+    public void Relabel() => OnPropertyChanged(nameof(Name));
 
     /// <summary>Shows <paramref name="color"/> without reporting a change (loading, reset).</summary>
     public void Show(Rgb color)
@@ -101,18 +111,32 @@ public sealed partial class ColorChoice : ObservableObject
 public sealed partial class ZoneBox : ObservableObject
 {
     private readonly Action _edited;
+    private readonly int _index;
     private bool _syncing;
 
     public ZoneBox(int index, ColorStop stop, Action edited)
     {
         _edited = edited;
-        Label = DisplayText.StopLabel(index);
+        _index = index;
+        _label = DisplayText.StopLabel(index, Loc.Current);
         Color = new ColorChoice(stop.Color, _ => _edited());
         _tempText = Format(stop.TempC);
     }
 
-    public string Label { get; }
     public ColorChoice Color { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DegreeName))]
+    private string _label;
+
+    /// <summary>The degree box's accessible name, <c>ILIK derece</c>.</summary>
+    public string DegreeName => Loc.F("light_degrees_of", Label);
+
+    public void Relabel()
+    {
+        Label = DisplayText.StopLabel(_index, Loc.Current);
+        Color.Relabel();
+    }
 
     /// <summary>The degree box (updated on focus loss or Enter); the whole set is validated before anything is saved.</summary>
     [ObservableProperty] private string _tempText;
@@ -156,7 +180,7 @@ public sealed partial class LightingViewModel : ObservableObject
         _host = host;
         _dispatcher = dispatcher;
         foreach (var effect in Enum.GetValues<LightEffect>())
-            Effects.Add(new ModeChoice((int)effect, DisplayText.EffectLabel(effect), () => SetEffect(effect)));
+            Effects.Add(new ModeChoice((int)effect, () => DisplayText.EffectLabel(effect, Loc.Current), () => SetEffect(effect)));
         EffectColor = new ColorChoice(new LightSettings().Color, rgb => EditLight(l => l with { Color = rgb }));
         var defaults = ColorZones.DefaultStops;
         Zones = Enumerable.Range(0, 3).Select(i => new ZoneBox(i, defaults[i], CommitStops)).ToArray();
@@ -175,6 +199,9 @@ public sealed partial class LightingViewModel : ObservableObject
     [ObservableProperty] private Brush? _scaleBrush;
     [ObservableProperty] private IReadOnlyList<ScaleTick> _ticks = [];
 
+    /// <summary>The <see cref="ColorZones.Validate"/> message for the typed stops, kept to re-render it in another language.</summary>
+    private Phrase? _stopsErrorText;
+
     /// <summary>The <see cref="ColorZones.Validate"/> message for the typed stops; empty when they are valid (and saved).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasStopsError))]
@@ -189,6 +216,8 @@ public sealed partial class LightingViewModel : ObservableObject
         if (_attached) return;
         _attached = true;
         _host.Updated += OnUpdated;
+        Loc.Instance.Changed += OnLanguageChanged;
+        Relabel(); // the language may have changed while the page was away
         LoadLight();
         LoadStops();
         if (_host.Latest is { } latest) Apply(latest);
@@ -200,8 +229,25 @@ public sealed partial class LightingViewModel : ObservableObject
         if (!_attached) return;
         _attached = false;
         _host.Updated -= OnUpdated;
+        Loc.Instance.Changed -= OnLanguageChanged;
         EffectColor.IsOpen = false;
         foreach (var zone in Zones) zone.Color.IsOpen = false;
+    }
+
+    private void OnLanguageChanged() => Relabel();
+
+    private void Relabel()
+    {
+        foreach (var effect in Effects) effect.Relabel();
+        EffectColor.Relabel();
+        foreach (var zone in Zones) zone.Relabel();
+        ShowStopsError(_stopsErrorText);
+    }
+
+    private void ShowStopsError(Phrase? error)
+    {
+        _stopsErrorText = error;
+        StopsError = error?.Render(Loc.Current) ?? "";
     }
 
     private void OnUpdated(EngineState state) =>
@@ -272,13 +318,13 @@ public sealed partial class LightingViewModel : ObservableObject
         var stops = saved is { Count: 3 } && saved.All(s => s is not null) ? saved : ColorZones.DefaultStops;
         ShowStops(stops);
         // A file can hold invalid stops (the engine then leaves the light alone); say so instead of hiding it.
-        StopsError = ColorZones.Validate(saved) ?? "";
+        ShowStopsError(ColorZones.Validate(saved));
     }
 
     private void ShowStops(IReadOnlyList<ColorStop> stops)
     {
         for (int i = 0; i < Zones.Count; i++) Zones[i].Show(stops[i]);
-        StopsError = "";
+        ShowStopsError(null);
         UpdateScale(stops);
     }
 
@@ -289,7 +335,7 @@ public sealed partial class LightingViewModel : ObservableObject
             Zones.Select(z => z.TempText).ToArray(), Zones.Select(z => z.Color.Color).ToArray(), out var stops);
         if (error is not null || stops is null)
         {
-            StopsError = error ?? "";
+            ShowStopsError(error);
             return;
         }
 

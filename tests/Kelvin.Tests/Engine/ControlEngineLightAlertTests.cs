@@ -1,4 +1,5 @@
 using Kelvin.Core.Alerts;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Engine;
 using Kelvin.Core.Lighting;
 using Kelvin.Core.Safety;
@@ -245,7 +246,7 @@ public class ControlEngineLightAlertTests
         var state = Run(engine, ProbeTicks + 30);
 
         var cable = Assert.Single(state.Alerts, a => a.Kind == AlertKind.Cable);
-        Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan girişinde.", cable.Text);
+        Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan girişinde.", cable.Text.Render(Lang.Tr));
         Assert.Single(AlertLines("KABLO"));
         // Pump protection unchanged: the pump header never went below the floor, the probe ran it at 100.
         Assert.All(_fans.Calls.Where(c => c.Id == Cpu), c => Assert.True(c.Percent >= SafetyLimits.PumpMin, $"CPU Fan at {c.Percent}"));
@@ -275,21 +276,21 @@ public class ControlEngineLightAlertTests
         }
 
         Assert.True(hotState.TemperatureWarning);
-        Assert.Equal("Ekran kartı 86° — 10 sn'dir yüksek.", hotState.TemperatureText);
+        Assert.Equal("Ekran kartı 86° — 10 sn'dir yüksek.", hotState.TemperatureText.Render(Lang.Tr));
         Assert.False(coolState.TemperatureWarning);
-        Assert.Equal("", coolState.TemperatureText);
+        Assert.Equal("", coolState.TemperatureText.Render(Lang.Tr));
         Assert.False(hotState.Safety.Emergency);
         Assert.Equal(coolFans.Calls, _fans.Calls);
         Assert.True(_fans.Last[Case1] < 100);
 
         var alert = Assert.Single(hotState.Alerts, a => a.Kind == AlertKind.Temperature);
-        Assert.Equal("Ekran kartı 86° — 10 sn'dir yüksek.", alert.Text);
+        Assert.Equal("Ekran kartı 86° — 10 sn'dir yüksek.", alert.Text.Render(Lang.Tr));
         Assert.Single(AlertLines("SICAKLIK"));
 
         _sensors.Gpu = 70; // cooled down: clears on its own
         var state = hot.Tick(1);
         Assert.False(state.TemperatureWarning);
-        Assert.Equal("", state.TemperatureText);
+        Assert.Equal("", state.TemperatureText.Render(Lang.Tr));
     }
 
     [Fact]
@@ -305,7 +306,7 @@ public class ControlEngineLightAlertTests
         var state = Run(engine, SafetyLimits.PumpStoppedSeconds + 10);
         Assert.True(state.PumpStopped);
         var stopped = Assert.Single(state.Alerts, a => a.Kind == AlertKind.PumpStopped);
-        Assert.Equal("Pompa durdu: bütün fanlar %100.", stopped.Text);
+        Assert.Equal("Pompa durdu: bütün fanlar %100.", stopped.Text.Render(Lang.Tr));
         Assert.Single(AlertLines("POMPA DURDU"));
 
         _sensors.RpmFor = correct;
@@ -316,7 +317,7 @@ public class ControlEngineLightAlertTests
 
         Assert.True(state.Safety.Emergency);
         Assert.Equal([AlertKind.Emergency, AlertKind.PumpStopped], state.Alerts.Select(a => a.Kind)); // newest first
-        Assert.Equal("Acil durum: bütün fanlar %100", state.Alerts[0].Text);
+        Assert.Equal("Acil durum: bütün fanlar %100", state.Alerts[0].Text.Render(Lang.Tr));
         Assert.Single(AlertLines("ACİL DURUM"));
     }
 

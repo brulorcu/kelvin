@@ -21,12 +21,4 @@ public static class ChannelRoles
         "Pump Fan" => ChannelRole.Pump,
         _ => ChannelRole.Case,
     };
-
-    public static string DisplayName(ChannelRole role) => role switch
-    {
-        ChannelRole.Radiator => "Radyatör fanları",
-        ChannelRole.Pump => "Pompa",
-        ChannelRole.Case => "Kasa fanları",
-        _ => "Boş",
-    };
 }

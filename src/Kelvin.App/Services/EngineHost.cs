@@ -4,6 +4,7 @@ using System.IO;
 using System.ServiceProcess;
 using Kelvin.Core.Diagnostics;
 using Kelvin.Core.Engine;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 using Kelvin.Hardware;
 using Microsoft.Win32;
@@ -34,7 +35,7 @@ public sealed class EngineHost
     private DateTime _lastSave = DateTime.MinValue;
     private bool _stopRequested;
     private bool _loadFailed; // settings file exists but could not be read: never overwrite it silently
-    private volatile string? _hardwareFault;
+    private volatile Phrase? _hardwareFault;
 
     public EngineHost()
     {
@@ -52,7 +53,7 @@ public sealed class EngineHost
     public EngineState? Latest => _latest;
 
     /// <summary>Why the hardware is unreachable (null when fine). Read from any thread.</summary>
-    public string? HardwareFault => _hardwareFault;
+    public Phrase? HardwareFault => _hardwareFault;
 
     /// <summary>Raised on the loop thread when <see cref="HardwareFault"/> is set. UI subscribers must marshal to their dispatcher.</summary>
     public event Action? HardwareFaultChanged;
@@ -83,6 +84,9 @@ public sealed class EngineHost
 
     /// <summary>"Güç": the Windows power mode, applied at once.</summary>
     public void SetPowerMode(PowerMode mode) => Mutate(s => s.PowerMode = mode, reapply: true);
+
+    /// <summary>"DİL": "tr", "en", or null to follow Windows. The window switches itself through Loc.</summary>
+    public void SetLanguage(string? code) => Mutate(s => s.Language = Languages.Normalize(code), reapply: false);
 
     /// <summary>"Varsayılana dön": the built-in curves of <paramref name="mode"/>.</summary>
     public void ResetFanMode(FanMode mode) => Mutate(s => s.FanModes[mode] = BuiltInFanModes.Default(mode), reapply: false);
@@ -237,7 +241,7 @@ public sealed class EngineHost
 
     private void SetHardwareFault()
     {
-        _hardwareFault = "Donanıma erişilemiyor (PawnIO sürücüsü kurulu mu?) — fanlar BIOS denetiminde.";
+        _hardwareFault = Phrase.Of("text_hardware_fault");
         SafeRun(() => HardwareFaultChanged?.Invoke(), "HardwareFaultChanged aboneliği");
     }
 

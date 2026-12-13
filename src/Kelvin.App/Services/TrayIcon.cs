@@ -1,4 +1,7 @@
+using Kelvin.App.Localization;
+using Kelvin.Core.Display;
 using Kelvin.Core.Engine;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 using Forms = System.Windows.Forms;
 
@@ -6,7 +9,8 @@ namespace Kelvin.App.Services;
 
 /// <summary>
 /// The tray icon (WinForms <see cref="Forms.NotifyIcon"/>: WPF-UI's tray has no balloons). Create, update and
-/// dispose it on the UI thread; the WPF dispatcher pumps its messages.
+/// dispose it on the UI thread; the WPF dispatcher pumps its messages. Texts follow <see cref="Loc"/>; call
+/// <see cref="ApplyLanguage"/> and <see cref="Update"/> after the language changed.
 /// </summary>
 public sealed class TrayIcon : IDisposable
 {
@@ -15,6 +19,10 @@ public sealed class TrayIcon : IDisposable
     private const int BalloonMilliseconds = 10_000;
 
     private readonly Forms.NotifyIcon _icon;
+    private readonly Forms.ToolStripMenuItem _fanMenu;
+    private readonly Forms.ToolStripMenuItem _powerMenu;
+    private readonly Forms.ToolStripMenuItem _openItem;
+    private readonly Forms.ToolStripMenuItem _exitItem;
     private readonly Dictionary<FanMode, Forms.ToolStripMenuItem> _fanItems = new();
     private readonly Dictionary<PowerMode, Forms.ToolStripMenuItem> _powerItems = new();
     private bool _disposed;
@@ -23,41 +31,43 @@ public sealed class TrayIcon : IDisposable
     {
         var menu = new Forms.ContextMenuStrip();
 
-        var fan = new Forms.ToolStripMenuItem("Fan sesi");
+        _fanMenu = new Forms.ToolStripMenuItem();
         foreach (var mode in Enum.GetValues<FanMode>())
         {
-            var item = new Forms.ToolStripMenuItem(FanModes.DisplayName(mode));
+            var item = new Forms.ToolStripMenuItem();
             item.Click += (_, _) =>
             {
                 ShowModes(mode, null);
                 setFan(mode);
             };
             _fanItems[mode] = item;
-            fan.DropDownItems.Add(item);
+            _fanMenu.DropDownItems.Add(item);
         }
-        menu.Items.Add(fan);
+        menu.Items.Add(_fanMenu);
 
-        var power = new Forms.ToolStripMenuItem("Güç");
+        _powerMenu = new Forms.ToolStripMenuItem();
         foreach (var mode in Enum.GetValues<PowerMode>())
         {
-            var item = new Forms.ToolStripMenuItem(PowerName(mode));
+            var item = new Forms.ToolStripMenuItem();
             item.Click += (_, _) =>
             {
                 ShowModes(null, mode);
                 setPower(mode);
             };
             _powerItems[mode] = item;
-            power.DropDownItems.Add(item);
+            _powerMenu.DropDownItems.Add(item);
         }
-        menu.Items.Add(power);
+        menu.Items.Add(_powerMenu);
 
         menu.Items.Add(new Forms.ToolStripSeparator());
-        var openItem = new Forms.ToolStripMenuItem("Aç");
-        openItem.Click += (_, _) => open();
-        menu.Items.Add(openItem);
-        var exitItem = new Forms.ToolStripMenuItem("Çıkış");
-        exitItem.Click += (_, _) => exit();
-        menu.Items.Add(exitItem);
+        _openItem = new Forms.ToolStripMenuItem();
+        _openItem.Click += (_, _) => open();
+        menu.Items.Add(_openItem);
+        _exitItem = new Forms.ToolStripMenuItem();
+        _exitItem.Click += (_, _) => exit();
+        menu.Items.Add(_exitItem);
+
+        ApplyLanguage();
 
         _icon = new Forms.NotifyIcon
         {
@@ -72,12 +82,25 @@ public sealed class TrayIcon : IDisposable
         };
     }
 
-    /// <summary>Updates the tooltip and the menu check marks. <paramref name="s"/> is null until the engine's first tick
-    /// (and stays null when the hardware is unreachable).</summary>
-    public void Update(EngineState? s, string? hardwareFault)
+    /// <summary>Relabels the menu in the language shown.</summary>
+    public void ApplyLanguage()
     {
         if (_disposed) return;
-        string text = Tooltip(s, hardwareFault);
+        var lang = Loc.Current;
+        _fanMenu.Text = Strings.Get(lang, "dash_fan_name");
+        _powerMenu.Text = Strings.Get(lang, "dash_power_name");
+        _openItem.Text = Strings.Get(lang, "tray_open");
+        _exitItem.Text = Strings.Get(lang, "tray_exit");
+        foreach (var (mode, item) in _fanItems) item.Text = DisplayText.FanModeName(mode, lang);
+        foreach (var (mode, item) in _powerItems) item.Text = DisplayText.PowerModeName(mode, lang);
+    }
+
+    /// <summary>Updates the tooltip and the menu check marks. <paramref name="s"/> is null until the engine's first tick
+    /// (and stays null when the hardware is unreachable).</summary>
+    public void Update(EngineState? s, Phrase? hardwareFault)
+    {
+        if (_disposed) return;
+        string text = DisplayText.Tooltip(s, hardwareFault, Loc.Current);
         _icon.Text = text.Length > MaxTooltip ? text[..MaxTooltip] : text;
         if (s is not null) ShowModes(s.FanMode, s.PowerMode);
     }
@@ -99,28 +122,6 @@ public sealed class TrayIcon : IDisposable
         // An empty balloon text throws.
         _icon.ShowBalloonTip(BalloonMilliseconds, title, text.Length > 0 ? text : title, Forms.ToolTipIcon.Warning);
     }
-
-    /// <summary>The tooltip: the most important active warning, otherwise the CPU temperature and the two modes.</summary>
-    internal static string Tooltip(EngineState? s, string? hardwareFault)
-    {
-        if (hardwareFault is not null) return $"Kelvin · UYARI: {hardwareFault}";
-        if (s is null) return "Kelvin";
-        if (s.PumpStopped) return "Kelvin · UYARI: Pompa durdu — fanlar %100";
-        if (s.Wiring.CableWarning) return "Kelvin · UYARI: Kablolar değişmiş görünüyor";
-        if (s.Safety.Emergency) return "Kelvin · UYARI: Aşırı sıcaklık — fanlar %100";
-        if (s.Safety.CpuLost) return "Kelvin · UYARI: CPU sıcaklığı okunamıyor — fanlar %100";
-        if (s.TemperatureWarning) return $"Kelvin · UYARI: {s.TemperatureText}";
-        string cpu = s.CpuFanC is double c ? $"{c:0}" : "—";
-        return $"Kelvin · CPU {cpu} °C · Fan {FanModes.DisplayName(s.FanMode)} · Güç {PowerName(s.PowerMode)}";
-    }
-
-    internal static string PowerName(PowerMode mode) => mode switch
-    {
-        PowerMode.Efficiency => "Tasarruf",
-        PowerMode.Balanced => "Dengeli",
-        PowerMode.Performance => "Performans",
-        _ => mode.ToString(),
-    };
 
     /// <summary>The Kelvin icon from this assembly's resources; the Windows application icon if it can't be read.</summary>
     private static System.Drawing.Icon LoadIcon()

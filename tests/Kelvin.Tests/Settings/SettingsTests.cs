@@ -1,5 +1,7 @@
+using Kelvin.Core.Display;
 using Kelvin.Core.Fans;
 using Kelvin.Core.Lighting;
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 
 namespace Kelvin.Tests.Settings;
@@ -67,9 +69,10 @@ public sealed class SettingsTests : IDisposable
     [Fact]
     public void FanModes_DisplayNames()
     {
-        Assert.Equal("Sessiz", FanModes.DisplayName(FanMode.Quiet));
-        Assert.Equal("Dengeli", FanModes.DisplayName(FanMode.Balanced));
-        Assert.Equal("Performans", FanModes.DisplayName(FanMode.Performance));
+        Assert.Equal("Sessiz", DisplayText.FanModeName(FanMode.Quiet, Lang.Tr));
+        Assert.Equal("Dengeli", DisplayText.FanModeName(FanMode.Balanced, Lang.Tr));
+        Assert.Equal("Performans", DisplayText.FanModeName(FanMode.Performance, Lang.Tr));
+        Assert.Equal(["Quiet", "Balanced", "Performance"], Enum.GetValues<FanMode>().Select(m => DisplayText.FanModeName(m, Lang.En)));
     }
 
     [Fact]
@@ -88,10 +91,10 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal(20, ChannelRoles.MinPercent(ChannelRole.Case));
         Assert.Equal(0, ChannelRoles.MinPercent(ChannelRole.Empty));
 
-        Assert.Equal("Radyatör fanları", ChannelRoles.DisplayName(ChannelRole.Radiator));
-        Assert.Equal("Pompa", ChannelRoles.DisplayName(ChannelRole.Pump));
-        Assert.Equal("Kasa fanları", ChannelRoles.DisplayName(ChannelRole.Case));
-        Assert.Equal("Boş", ChannelRoles.DisplayName(ChannelRole.Empty));
+        Assert.Equal("Radyatör fanları", DisplayText.RoleName(ChannelRole.Radiator, Lang.Tr));
+        Assert.Equal("Pompa", DisplayText.RoleName(ChannelRole.Pump, Lang.Tr));
+        Assert.Equal("Kasa fanları", DisplayText.RoleName(ChannelRole.Case, Lang.Tr));
+        Assert.Equal("Boş", DisplayText.RoleName(ChannelRole.Empty, Lang.Tr));
 
         Assert.Equal(ChannelRole.Radiator, ChannelRoles.LegacyRoleOf("CPU Fan"));
         Assert.Equal(ChannelRole.Pump, ChannelRoles.LegacyRoleOf("Pump Fan"));

@@ -1,3 +1,4 @@
+using Kelvin.Core.Localization;
 using Kelvin.Core.Settings;
 
 namespace Kelvin.Core.Wiring;
@@ -13,6 +14,6 @@ public static class ManualRoleRules
     public static IReadOnlyList<ChannelRole> Allowed(ProbeClass probe) =>
         probe == ProbeClass.PumpLike ? PumpOnly : AllRoles;
 
-    public static string? Reason(ProbeClass probe) =>
-        probe == ProbeClass.PumpLike ? "Bu girişte pompa var (≈3850 devir)." : null;
+    public static Phrase? Reason(ProbeClass probe) =>
+        probe == ProbeClass.PumpLike ? Phrase.Of("wiring_pump_reason") : null;
 }
