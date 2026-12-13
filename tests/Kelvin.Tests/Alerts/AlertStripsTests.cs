@@ -142,9 +142,9 @@ public class AlertStripsTests
         var strips = AlertStrips.For(state, null, msiConflict: true, Lang.En);
 
         Assert.Equal(new AlertStrip(StripKind.PumpStopped, StripTone.Red, "PUMP STOPPED", "Pump stopped: all fans at 100%."), strips[0]);
-        Assert.Equal(new AlertStrip(StripKind.Temperature, StripTone.Red, "TEMPERATURE", "GPU 86° — high for 10 s."), strips[1]);
+        Assert.Equal(new AlertStrip(StripKind.Temperature, StripTone.Red, "TEMPERATURE", "GPU 86° — too hot for 10 s."), strips[1]);
         Assert.Equal(new AlertStrip(StripKind.Cable, StripTone.Amber, "CABLES",
-            "Cables appear swapped: the pump is now on the CPU Fan header.", CanConfirm: true, CanFix: true), strips[2]);
+            "Cabling seems to have changed: the pump is now on CPU Fan.", CanConfirm: true, CanFix: true), strips[2]);
         Assert.Equal("MSI CENTER IS RUNNING", strips[3].Title);
         Assert.Equal("ERROR", AlertStrips.For(null, FaultPhrase, false, Lang.En)[0].Title);
     }

@@ -38,6 +38,7 @@ public sealed partial class FanChannelRow : ObservableObject
     {
         Id = id;
         Chip = DisplayText.ChipOf(id);
+        _comboName = Strings.Format(Loc.Current, "fans_role_of", Chip);
         _setRole = setRole;
     }
 
@@ -48,7 +49,7 @@ public sealed partial class FanChannelRow : ObservableObject
     [ObservableProperty] private bool _isPump;
     [ObservableProperty] private string _probeText = DisplayText.ProbeLabel(null, Loc.Current);
     /// <summary>The combo's accessible name, <c>CPU_FAN rolü</c>.</summary>
-    [ObservableProperty] private string _comboName = "";
+    [ObservableProperty] private string _comboName;
     [ObservableProperty] private string? _reason;
     [ObservableProperty] private string _percent = "";
     [ObservableProperty] private string _rpm = "";

@@ -55,7 +55,7 @@ public class LocalizationTests
         var b = Phrase.Of("wiring_mismatch", "CPU Fan");
 
         Assert.Equal("Kablolar değişmiş görünüyor: pompa artık CPU Fan girişinde.", a.Render(Lang.Tr));
-        Assert.Equal("Cables appear swapped: the pump is now on the CPU Fan header.", a.Render(Lang.En));
+        Assert.Equal("Cabling seems to have changed: the pump is now on CPU Fan.", a.Render(Lang.En));
         Assert.Equal(a, b);
         Assert.True(a == b);
         Assert.Equal(a.GetHashCode(), b.GetHashCode());

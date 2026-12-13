@@ -89,7 +89,7 @@ public class AlertTests
         Assert.True(w.Update(91, 60, 1));
         Assert.True(w.Active);
         Assert.Equal("İşlemci 91° — 10 sn'dir yüksek.", w.Text(91, 60).Render(Lang.Tr));
-        Assert.Equal("CPU 91° — high for 10 s.", w.Text(91, 60).Render(Lang.En));
+        Assert.Equal("CPU 91° — too hot for 10 s.", w.Text(91, 60).Render(Lang.En));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public class AlertTests
         for (var i = 0; i < 10; i++) w.Update(60, 86, 1);
         Assert.True(w.Active);
         Assert.Equal("Ekran kartı 86° — 10 sn'dir yüksek.", w.Text(60, 86).Render(Lang.Tr));
-        Assert.Equal("GPU 86° — high for 10 s.", w.Text(60, 86).Render(Lang.En));
+        Assert.Equal("GPU 86° — too hot for 10 s.", w.Text(60, 86).Render(Lang.En));
     }
 
     [Fact]
